@@ -2,6 +2,9 @@ import { afterEach, expect, it } from 'vitest'
 import * as fs from 'fs'
 import * as os from 'os'
 import * as path from 'path'
+import { bindBuiltins } from '../core/module-runtime'
+import type { ModuleSpec } from '../core/module-runtime'
+import catalog from '../modules/catalog.json'
 import { CapabilityRegistry } from '../core/capability-registry'
 import { ImageAssetIndex } from '../image-management/image-asset-index'
 import { contentsBody } from '../image-management/github-connection-test'
@@ -123,5 +126,14 @@ it('exposes a revocable, aggregate-only local contract under a separate permissi
   expect(() => invoke(false)).toThrow('PERMISSION_DENIED')
   expect(invoke(true)).toEqual({ documents:1,images:1,copies:0,conflicts:0 })
   controller.abort()
+  expect(registry.discover(() => true).items).toEqual([])
+})
+
+it('mounts the production GitHub dependency closure before offering resource actions',() => {
+  const registry = new CapabilityRegistry()
+  const close = bindBuiltins(registry,catalog as ModuleSpec[],new Set(['workspace','editor']),
+    { library:[],github:[resourceSummary(() => [])] },() => () => {})
+  expect(registry.discover(() => true).items.map(row => row.id)).toEqual(['resource.summary'])
+  close()
   expect(registry.discover(() => true).items).toEqual([])
 })

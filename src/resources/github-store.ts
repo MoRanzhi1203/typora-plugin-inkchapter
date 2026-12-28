@@ -52,12 +52,12 @@ export class GitHubStore implements ResourceStore {
     return { repo:this.repo, path:this.target(file), kind:/\.md$/i.test(file) ? 'markdown' : 'image',
       blob:expected, size:item.size }
   }
-  async put(file:string, bytes:Buffer, expected?:string) {
+  async put(file:string, bytes:Buffer, expected?:string, guard?:()=>void) {
     if (!this.capabilities.writable) throw Error('REMOTE_READ_ONLY')
     checkSize(bytes.length)
     const existing = expected === undefined ? undefined : await this.match(file,expected)
     if (!existing && await this.stat(file)) throw Error('REMOTE_CONFLICT')
-    const receipt = await this.api.putDocumentResource(this.repo,this.target(file),bytes,this.current,existing)
+    const receipt = await this.api.putDocumentResource(this.repo,this.target(file),bytes,() => { this.current(); guard?.() },existing)
     this.repo = receipt.saved
     return { path:file, version:receipt.blob, size:bytes.length }
   }

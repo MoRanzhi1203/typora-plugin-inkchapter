@@ -41,6 +41,10 @@ import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
 import { Libraries, githubConnection } from './resources/libraries'
+import { attachDocuments } from './settings/document-actions'
+import { describe } from './infrastructure/document-version-io'
+import { fileKey } from './infrastructure/document-file-watch'
+import { readRegular } from './resources/local-store'
 import { LibraryCenter } from './settings/document-library'
 import { resourceSummary } from './resources/actions'
 import type { Resource } from './resources/model'
@@ -143,6 +147,7 @@ import { activateNativeToc, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
 import {
+  markdownOpener,
   guardReloadRedo,
   invokeEditorUndo,
   invokeEditorRedo,
@@ -5002,6 +5007,19 @@ export default class extends Plugin<InkChapterSettings> {
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     let center:LibraryCenter | undefined
+    let currentLibrary:Libraries | undefined
+    const warnPending = (event:BeforeUnloadEvent) => {
+      if (!currentLibrary) return
+      try {
+        const file = readEditorBoundFilePath()
+        const work = currentLibrary.index.read().data.work.find(w => file && fileKey(currentLibrary!.index.storage.resolve(w.file)) === fileKey(file))
+        if (!work || readRegular(currentLibrary.index.storage.resolve(work.file))?.version.sha === work.hash) return
+        event.preventDefault()
+        event.returnValue = '工作副本尚未同步，修改将保留在本机。'
+      } catch { /* Leave native protection in control. */ }
+    }
+    window.addEventListener('beforeunload',warnPending)
+    this.register(() => window.removeEventListener('beforeunload',warnPending))
     this.register(() => center?.close())
     this.registerCommand({ id:'inkchapter.library.documents', title:'墨章：Markdown 文档库', scope:'global', callback:() => {
       if (center) { center.close(); return }
@@ -5012,11 +5030,55 @@ export default class extends Plugin<InkChapterSettings> {
         const root = path.join(process.env.LOCALAPPDATA || os.homedir(),'InkChapter','Documents')
         const libraries = new Libraries(root,githubConnection(store,() => resolveImageSettings(this.settings.get('image')).remoteProfiles),
           active,items => { this.resourceSnapshot = items })
+        currentLibrary = libraries
         this.resourceSnapshot = libraries.index.read().resources
         center = new LibraryCenter(libraries,() => { center = undefined; this.resourceSnapshot = undefined })
-      } catch { this.tasks.error('文档库未打开，请检查 GitHub 模块与本机数据目录。') }
+        const isOpen = (file:string) => collectOpenDocumentSnapshot(this.app.workspace).paths.some(p => fileKey(p) === fileKey(file))
+        attachDocuments(center,{
+          current:() => this.source.lease().key,
+          active:isOpen,
+          check:(file,bytes) => {
+            if (!active()) throw Error('STALE_PLAN')
+            if (fileKey(readEditorBoundFilePath() ?? '') === fileKey(file)) {
+              const lease = this.source.lease()
+              if (fileKey(lease.key) !== fileKey(file) || !this.source.isCurrent(lease) || this.source.composing ||
+                this.source.delegated || describe(lease.markdown).text !== describe(bytes).text) throw Error('UNSAVED')
+            } else if (isOpen(file)) throw Error('UNSAVED')
+          },
+          open:async file => {
+            const open = markdownOpener(editor)
+            if (!open || !active() || this.source.delegated || this.source.composing) throw Error('BUSY')
+            await open(file)
+            for (let i = 0; i < 80; i++) {
+              if (!active()) throw Error('STALE_PLAN')
+              const binding = this.source.binding()
+              if (!binding.mismatch && binding.editorPath && fileKey(binding.editorPath) === fileKey(file)) return
+              await new Promise(resolve => setTimeout(resolve,100))
+            }
+            throw Error('READBACK_FAILED')
+          },
+          gallery:() => resolveImagePlacement(null,this.imageSettingsForEditor(),'library') ?? undefined,
+          folder:() => pickFolderNative({ description:'选择下载目录（不覆盖已有文件）' }),
+          reveal:async file => { await this.revealImage(file,active) },
+          external:url => {
+            if (new URL(url).origin !== 'https://github.com') throw Error('INVALID_REQUEST')
+            const shell = (globalThis as { reqnode?: (name:string) => { shell?:{ openExternal(url:string):void } } }).reqnode?.('electron').shell
+            if (!shell?.openExternal) throw Error('NOT_CONNECTED')
+            shell.openExternal(url)
+          },
+          publish:async (image,signal,guard) => {
+            const session = this.imageGitHubSession, cloud = session?.destination(this.imageSettingsForEditor())
+            if (!session || !cloud?.writable || cloud.private) throw Error('NOT_CONNECTED')
+            const key = [cloud.profile.remoteDirectory,imageObjectName(image)].filter(Boolean).join('/')
+            const saved = await session.upload(cloud,key,image.bytes,async () => guard(),signal,active)
+            await recordPublicCopy(this.imageAssetService,cloud,key,image,saved,() => { guard(); return active() && session.selected(cloud.profile) === cloud })
+            return saved.link
+          },
+        })
+      } catch { center?.close(); this.tasks.error('文档库未打开，请检查 GitHub 模块与本机数据目录。') }
     } })
     this.register(bindBuiltins(this.actions,catalog,host,{
+      library: [], // Required owner of the GitHub provider, even without standalone actions.
       github: [resourceSummary(() => this.resourceSnapshot)],
       'source-safety': [selectionAction(() => this.source.lease()), ...documentPropertyActions(this.properties,()=>this.propertyLayers?.().effective)],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
