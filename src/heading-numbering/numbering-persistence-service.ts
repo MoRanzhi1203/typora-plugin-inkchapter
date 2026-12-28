@@ -247,6 +247,20 @@ export class NumberingPersistenceService {
     this.autoTimer = null
   }
 
+  private editorHasFocus() {
+    return typeof document !== 'undefined' && document.getElementById('write')?.contains(document.activeElement) === true
+  }
+
+  private readonly onResumeFocusOut = (event: FocusEvent) => {
+    const baseline = this.baseline, root = document.getElementById('write')
+    if (!baseline?.resuming || !root?.contains(event.target as Node) || root.contains(event.relatedTarget as Node | null)) return
+    queueMicrotask(() => {
+      if (this.live && this.baseline === baseline && baseline.current() && baseline.resuming && !this.editorHasFocus()) {
+        this.scheduleAutoSync(true)
+      }
+    })
+  }
+
   private continuity(markdown: string) {
     const baseline = this.baseline?.current() ? this.baseline : undefined
     const previous = baseline?.plan
@@ -336,6 +350,11 @@ export class NumberingPersistenceService {
   // ── lifecycle ──────────────────────────────────────────
 
   start(): void {
+    if (typeof document !== 'undefined') {
+      const doc = document
+      doc.addEventListener('focusout', this.onResumeFocusOut)
+      this.disposers.push(() => doc.removeEventListener('focusout', this.onResumeFocusOut))
+    }
     if (this.deps.onEditorEdit) {
       this.disposers.push(this.deps.onEditorEdit(() => this.scheduleAutoSync()))
     }
@@ -1024,6 +1043,12 @@ export class NumberingPersistenceService {
     if (automatic && (!this.permitsMaintenance(settings) || !this.baseline?.current())) {
       return this.skipped(reason, 'LEGACY_WRITE_DISABLED', '原配置未授权自动写入')
     }
+    // Some native IMEs keep candidates outside Typora's DOM and deliver only
+    // the final insertText. Keep the resume transaction pending while a native
+    // editor owns focus so a whole-buffer reload cannot erase an unseen candidate.
+    if (automatic && this.baseline?.resuming && this.editorHasFocus()) {
+      return this.skipped(reason, 'EDITOR_FOCUSED', '退出正文编辑后恢复标题编号')
+    }
     const mode = automatic ? 'source' : modeOverride ?? settings.storageMode
     if (mode !== 'source') {
       return this.skipped(reason, 'NOT_SOURCE_MODE', '当前存储模式不写入源码')
@@ -1037,6 +1062,7 @@ export class NumberingPersistenceService {
       return this.live && this.baseline?.current() && now.enabled && maintenanceEpoch === this.maintenanceEpoch &&
         writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
         automaticHeadingRules(now) === automaticHeadingRules(original) &&
+        !(this.baseline.resuming && this.editorHasFocus()) &&
         this.permitsMaintenance(this.getSettings()) &&
         (typeof document === 'undefined' || !document.body.classList.contains('typora-sourceview-on'))
     }

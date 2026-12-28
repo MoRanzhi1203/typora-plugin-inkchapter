@@ -737,6 +737,35 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual([initial.replace('#### Detail', '#### 1.1.1 Detail')])
   })
 
+  it('defers resuming while the native editor owns focus and retries for the same document after focus leaves', async () => {
+    const { JSDOM } = require('jsdom')
+    const { window } = new JSDOM('<main id="write" tabindex="0"><input></main><button></button>')
+    vi.stubGlobal('document', window.document)
+    vi.stubGlobal('MutationObserver', window.MutationObserver)
+    const heading = { enabled: true }
+    const h = createHarness('# Book\n## 1. Removed\n## 2. Survivor', { heading })
+    try {
+      h.service.bindEditor()
+      heading.enabled = false; h.service.refreshEditor()
+      h.setMarkdown('# Book\n## 2. Survivor')
+      window.document.getElementById('write').focus()
+      heading.enabled = true; h.service.refreshEditor()
+      h.fireSave(); vi.advanceTimersByTime(600)
+      expect(h.writes).toEqual([])
+
+      window.document.querySelector('input').focus()
+      vi.runAllTicks(); h.fireEdit(); vi.advanceTimersByTime(600)
+      expect(h.writes).toEqual([])
+
+      window.document.querySelector('button').focus()
+      await Promise.resolve()
+      vi.advanceTimersByTime(600)
+      expect(h.writes).toEqual(['# Book\n## 1. Survivor'])
+    } finally {
+      h.service.dispose(); window.close(); vi.unstubAllGlobals()
+    }
+  })
+
   it('preserves manually removed or edited prefixes, duplicate rows and old mismatches on resume', () => {
     const heading = { enabled: true }
     const h = createHarness('# Book\n## 1. Removed\n## 2. Edited\n## 3. Duplicate\n## 3. Duplicate\n## 5. Stripped\n## 9. Wrong\n## 7. Survives', { heading })
