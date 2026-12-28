@@ -40,6 +40,8 @@ import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, Format
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
+import { Libraries, githubConnection } from './resources/libraries'
+import { LibraryCenter } from './settings/document-library'
 import { resourceSummary } from './resources/actions'
 import type { Resource } from './resources/model'
 import { CapabilityRegistry } from './core/capability-registry'
@@ -4999,6 +5001,21 @@ export default class extends Plugin<InkChapterSettings> {
       github: () => !!this.imageAssetService && !!this.imageCredentialStore,
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
+    let center:LibraryCenter | undefined
+    this.register(() => center?.close())
+    this.registerCommand({ id:'inkchapter.library.documents', title:'墨章：Markdown 文档库', scope:'global', callback:() => {
+      if (center) { center.close(); return }
+      const active = () => !this.source.disposed && manager.state('github').state === 'ENABLED'
+      try {
+        const store = this.getOrCreateCredentialStore()
+        if (!store || !active()) throw Error('NOT_CONNECTED')
+        const root = path.join(process.env.LOCALAPPDATA || os.homedir(),'InkChapter','Documents')
+        const libraries = new Libraries(root,githubConnection(store,() => resolveImageSettings(this.settings.get('image')).remoteProfiles),
+          active,items => { this.resourceSnapshot = items })
+        this.resourceSnapshot = libraries.index.read().resources
+        center = new LibraryCenter(libraries,() => { center = undefined; this.resourceSnapshot = undefined })
+      } catch { this.tasks.error('文档库未打开，请检查 GitHub 模块与本机数据目录。') }
+    } })
     this.register(bindBuiltins(this.actions,catalog,host,{
       github: [resourceSummary(() => this.resourceSnapshot)],
       'source-safety': [selectionAction(() => this.source.lease()), ...documentPropertyActions(this.properties,()=>this.propertyLayers?.().effective)],

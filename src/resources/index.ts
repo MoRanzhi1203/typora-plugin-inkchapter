@@ -112,7 +112,13 @@ export class ResourceIndex<T> {
     if (bytes.length > this.quota) return
     const hash = digest(bytes), file = this.object(hash)
     const current = await this.storage.stat(file)
-    if (current?.version !== hash) await this.storage.put(file,bytes,current?.version)
+    if (current?.version !== hash) {
+      try { await this.storage.put(file,bytes,current?.version) }
+      catch (error) {
+        // Another list can publish the same content-addressed object between stat and create.
+        if (errorCode(error) !== 'LOCAL_CONFLICT' || (await this.storage.stat(file))?.version !== hash) throw error
+      }
+    }
     await this.evict(key,{ key,version,hash,bytes:bytes.length,touched:Date.now() })
   }
   async evict(key:string, add?:CacheEntry) {

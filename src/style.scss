@@ -5080,6 +5080,7 @@ body.inkchapter-academic-width #write {
 }
 
 @import './infrastructure/shared-chrome';
+@import './settings/document-library';
 @import './document-utilities/task-base';
 @import './document-utilities/protection';
 /* Screen chrome only. Host variables also follow user themes without another observer. */
