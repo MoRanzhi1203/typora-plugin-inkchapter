@@ -576,7 +576,11 @@ export const DEFAULT_PARAGRAPH_LAYOUT: ParagraphLayoutSettings = {
 export type HeadingSettingsScope = 'global' | 'document'
 
 /** Per-document heading numbering override. */
+export type HeadingNumberingSwitch = 'enabled' | 'headingNumberingVisible'
+
 export interface HeadingNumberingDocumentOverride {
+  /** Scope switches independently of the document's chosen numbering format. */
+  switches?: Partial<Record<HeadingNumberingSwitch, boolean>>
   updatedAt: number
   /** Manual exceptions belong to the document, independently of its chosen format. */
   headingOverrides?: Record<string, HeadingNumberingOverride>

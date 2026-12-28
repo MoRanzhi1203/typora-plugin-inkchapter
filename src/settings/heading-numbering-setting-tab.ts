@@ -393,12 +393,16 @@ export class HeadingNumberingSettingTab extends SettingTab {
   private syncFromExternalChange(): void {
     const saved = this.headingScope === 'global' ? this.numberingService.getScopeStore().globalDefault
       : this.numberingService.getEffectiveSettings()
-    if (this.headingDraft) {
-      this.headingDraft.enabled = saved.enabled
-      this.headingDraft.headingNumberingVisible = saved.headingNumberingVisible
+    if (this.headingDraft && this.headingDraftOriginal) {
+      for (const field of ['enabled', 'headingNumberingVisible'] as const) {
+        if ((this.headingDraft[field] !== false) === (this.headingDraftOriginal[field] !== false)) {
+          this.headingDraft[field] = saved[field] !== false
+        }
+        this.headingDraftOriginal[field] = saved[field] !== false
+      }
     }
     this.cancelDrag('settings-changed')
-    this.onshow()
+    this.rerender()
   }
   /**
    * Called when the active document changes (file switch).
@@ -2027,11 +2031,11 @@ export class HeadingNumberingSettingTab extends SettingTab {
       this.rerender()
     }
 
-    // Restore button (only when the document has an explicit format override)
-    if (resolved.mode === 'override') {
+    const switchOverrides = docKey ? this.numberingService.getScopeStore().documentOverrides[docKey]?.switches : undefined
+    if (resolved.mode === 'override' || switchOverrides && Object.keys(switchOverrides).length > 0) {
       const restoreBtn = el('button', 'inkchapter-scope-restore-btn', controlsRow)
       restoreBtn.textContent = '恢复继承全局默认'
-      restoreBtn.title = '清除当前文档的独立格式，恢复继承全局默认'
+      restoreBtn.title = '清除当前文档的独立编号设置，恢复继承全局默认'
       restoreBtn.onclick = () => {
         this.numberingService.restoreInheritGlobal(docKey ?? '')
         // [Diagnostic] Restore inheritance trace
@@ -4575,7 +4579,21 @@ export class HeadingNumberingSettingTab extends SettingTab {
         const saved = scope === 'global' ? this.numberingService.getScopeStore().globalDefault : this.numberingService.getEffectiveSettings()
         const draft = this.selectedFormatType === 'built-in'
           ? { ...saved, enabled, headingNumberingVisible, numberingStart } : this.headingDraft
-        this.numberingService.saveHeadingNumberingScoped(scope, key, deepCloneSettings(draft))
+        const baseline = this.headingDraftOriginal
+        const change = {
+          ...(baseline?.enabled !== enabled ? { enabled } : {}),
+          ...((baseline?.headingNumberingVisible !== false) !== (headingNumberingVisible !== false)
+            ? { headingNumberingVisible: headingNumberingVisible !== false } : {}),
+        }
+        const switchesOnly = baseline && JSON.stringify({ ...this.headingDraft,
+          enabled: baseline.enabled, headingNumberingVisible: baseline.headingNumberingVisible }) === JSON.stringify(baseline)
+        try {
+          if (switchesOnly) this.numberingService.saveHeadingSwitches(scope, key, change)
+          else this.numberingService.saveHeadingNumberingScoped(scope, key, deepCloneSettings(draft))
+        } catch {
+          this.feedback?.error('无法保存标题编号设置，请检查文档和配置状态。')
+          return
+        }
         this.headingDraft = null
         this.headingDraftOriginal = null
       }

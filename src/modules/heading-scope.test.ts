@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import type { SourceSession } from './source-session'
-import { headingScope } from './heading-scope'
+import { headingScope, readHeadingStore } from './heading-scope'
 import { HeadingPage } from './heading-preferences'
 import { readObjectStructure } from './structure-snapshot'
 import type { PackageHost } from './package-host'
 import { HeadingOverrideStore } from '../heading-numbering/heading-override-store'
-import { getDefaultHeadingNumberingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { getDefaultHeadingNumberingSettings, saveHeadingSwitches } from '../heading-numbering/heading-numbering-scope-store'
 import { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 import { HeadingNumberingAuthority } from '../heading-numbering/heading-numbering-snapshot'
 
@@ -21,7 +21,17 @@ vi.mock('@typora-community-plugin/core', () => ({ SettingTab: class {
 } }))
 afterEach(() => document.body.replaceChildren())
 function prefs(data: Record<string, unknown>) {
-  return { get: (key: string) => data[key], set: (key: string, value: unknown) => { data[key] = value } } as unknown as PackageHost['settings']
+  const callbacks = new Map<string, Set<() => void>>()
+  return {
+    get: (key: string) => data[key],
+    set: (key: string, value: unknown) => { data[key] = value; for (const listener of [...callbacks.get(key) ?? []]) listener() },
+    onChange: (key: string, listener: () => void) => {
+      const listeners = callbacks.get(key) ?? new Set()
+      callbacks.set(key, listeners)
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+  } as unknown as PackageHost['settings']
 }
 
 it('uses the exact historical file only as fallback and never borrows a same-named scope', () => {
@@ -75,6 +85,35 @@ it('changes visibility independently of maintenance, preserves legacy permission
   expect(service.getSettings().protectManagedNumbers).toBe(true)
   expect(headingScope(settings, key()).config.headingNumberingVisible).toBe(false)
   expect(page.containerEl.querySelector('[role=status]')?.textContent).toContain('已变化')
+})
+
+it('rebases untouched controls on committed changes and applies drafts only to the active scope', () => {
+  const settings = prefs({}), id = 'study.md', other = 'other.md'
+  const key = () => id
+  const service = new NumberingPersistenceService({ settings, getDocumentKey: key, getMarkdown: () => '',
+    getHeadingSettings: () => headingScope(settings, id).config,
+    getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }) })
+  const page = new HeadingPage(settings, key, service, new AbortController().signal, {} as SourceSession)
+  document.body.append(page.containerEl); page.onshow()
+  const visible = () => page.containerEl.querySelector<HTMLSelectElement>('[aria-label="显示标题编号"]')!
+  const enabled = () => page.containerEl.querySelector<HTMLInputElement>('[aria-label="自动维护标题编号"]')!
+  const apply = () => Array.from(page.containerEl.querySelectorAll('button')).find(el => el.textContent === '应用')!.click()
+  visible().value = 'no'
+  expect(headingScope(settings, id).config.headingNumberingVisible).toBe(true)
+  const set = (target: string | null, changes: Parameters<typeof saveHeadingSwitches>[2]) =>
+    settings.set('headingNumberingScopes', saveHeadingSwitches(readHeadingStore(settings), target, changes))
+  set(id, { enabled: false })
+  expect(enabled().checked).toBe(false)
+  expect(visible().value).toBe('no')
+  expect(readHeadingStore(settings).documentOverrides[id].settings).toBeUndefined()
+  set(null, { headingNumberingVisible: false })
+  expect(headingScope(settings, id).config.headingNumberingVisible).toBe(false)
+  set(null, { headingNumberingVisible: true })
+  expect(visible().value).toBe('yes')
+  visible().value = 'no'; apply()
+  expect(headingScope(settings, id).config).toMatchObject({ enabled: false, headingNumberingVisible: false })
+  expect(headingScope(settings, other).config).toMatchObject({ enabled: true, headingNumberingVisible: true })
+  page.onhide()
 })
 
 it('reviews without writing and refuses confirmation after a revision, external edit, lock or composition', () => {

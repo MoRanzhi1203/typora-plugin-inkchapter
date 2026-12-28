@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
 import { outlineActions } from './outline-actions'
-import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
 import { OutlineLabelController, type OutlineNumberCache } from '../heading-numbering/outline-label-controller'
 import { CapabilityRegistry } from '../core/capability-registry'
 
 afterEach(() => { document.body.replaceChildren(); vi.restoreAllMocks() })
-function setup(toolbar?: OutlineToolbarController) {
+function setup() {
   const heading = (i: number) => '<h2 cid="n' + i + '">private title</h2>'
   const label = (i: number) => '<div class="outline-item-wrapper outline-h2"><span class="outline-label" data-ref="n' + i + '">private title</span></div>'
   document.body.innerHTML = '<div id="write">' + heading(1) + heading(2) + '</div><div id="typora-sidebar"><div id="file-library-search"></div><div id="outline-content">' + label(1) + label(2) + '</div></div>'
@@ -17,7 +16,7 @@ function setup(toolbar?: OutlineToolbarController) {
   Object.assign(controller,{ cache:frame,currentDocumentKey:frame.documentKey })
   const actions = new CapabilityRegistry(), stop = new AbortController()
   const live = frame.headings.map(h => ({ ...h }))
-  actions.bind({ id:'headings',version:'1',required:{} },outlineActions(() => true,() => controller.currentFrame('private path',live),toolbar?.setFolded.bind(toolbar)),stop.signal)
+  actions.bind({ id:'headings',version:'1',required:{} },outlineActions(() => true,() => controller.currentFrame('private path',live)),stop.signal)
   const run = (kind: string,input = {}) => actions.invoke('outline.' + kind,1,actions.generation,input,() => true)
   const items = Array.from(document.querySelectorAll<HTMLElement>('.outline-label'))
   return { run,items,live,frame,stop,root:document.getElementById('outline-content')! }
@@ -46,28 +45,6 @@ it.each(['hidden','recycled','changed','reordered','extra'])('refuses an unsettl
   const before = document.body.innerHTML
   expect(() => run('sync')).toThrow('CAPABILITY_UNAVAILABLE')
   expect(document.body.innerHTML).toBe(before)
-})
-it('uses the same depth filter as the menu, checks actual hiding and keeps native branches separate', () => {
-  const toolbar = new OutlineToolbarController({ isNumberingEnabled:() => true,isNumberingVisible:() => true,
-    toggleNumbering:vi.fn(),toggleNumberingVisibility:vi.fn() })
-  const { run,root,items,frame,live } = setup(toolbar)
-  try {
-    toolbar.setDocumentKey('private path')
-    const style = document.createElement('style'); document.body.append(style)
-    style.textContent = '.inkchapter-collapse-to-h2 .outline-h3 { display:none }'
-    items[1].parentElement!.classList.replace('outline-h2','outline-h3')
-    frame.headings[1].level = 3; live[1].level = 3
-    const old = document.querySelectorAll('h2')[1], child = document.createElement('h3')
-    child.setAttribute('cid','n2'); child.textContent = old.textContent; old.replaceWith(child)
-    expect(run('fold',{ folded:true })).toMatchObject({ folded:true,depth:2,filtered:1,total:2 })
-    expect(run('fold',{ folded:true })).toMatchObject({ folded:true,depth:2,filtered:1 })
-    toolbar.setDocumentKey('other'); expect(root.dataset.inkchapterCollapseDepth).toBeUndefined()
-    expect(() => run('fold',{ folded:false })).toThrow('CAPABILITY_UNAVAILABLE')
-    toolbar.setDocumentKey('private path'); expect(root.dataset.inkchapterCollapseDepth).toBe('2')
-    expect(run('fold',{ folded:false })).toMatchObject({ folded:false,depth:0,filtered:0 })
-    style.remove()
-    expect(() => run('fold',{ folded:true })).toThrow('READBACK_FAILED')
-  } finally { toolbar.stop() }
 })
 it('does not certify a host that discards labels', () => {
   const { run,items } = setup()

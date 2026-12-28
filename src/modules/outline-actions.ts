@@ -42,8 +42,7 @@ function inspect(frame: Frame) {
     byIndex:matches.filter(m => m.method === 'index').length, ...verifyOutlineDecorationParity(pairs),settled } }
 }
 
-export function outlineActions(ready: () => boolean, frame: Frame,
-  fold?: (key: string,root: HTMLElement,folded: boolean) => number | undefined): Binding[] {
+export function outlineActions(ready: () => boolean, frame: Frame): Binding[] {
   const base = { schemaVersion:1,target:'document',preview:false,rollback:'none',inputSchema:object(),outputSchema:summary } as const
   return [
     { contract:{ ...base,id:'outline.inspect',title:'检查大纲编号',description:'只读比对当前原生大纲和正文标题，未显示时 visible=false。',
@@ -61,34 +60,6 @@ export function outlineActions(ready: () => boolean, frame: Frame,
           element:item.className.split(/\s+/).includes('outline-item-wrapper') ? 'wrapper' : item.tagName === 'A' ? 'anchor' : 'other' }
       })
     }),
-    { contract:{ ...base,id:'outline.fold',title:'折展整棵大纲',description:'设置墨章工具栏的层级过滤。多篇章保留 H1，单文档标题保留到 H2；展开不改变宿主的各分支状态。',
-      permissions:['view.control'],effect:'view',editOwnership:'document-exclusive',idempotency:'none',inputSchema:object({ folded:flag }),
-      outputSchema:object({ folded:flag,depth:index,total:index,visible:index,filtered:index }) },ready:() => !!fold && ready(),
-      execute(input) {
-        const before = inspect(frame), root = before.root, cache = frame()
-        if (!fold || !cache || !before.summary.settled || !root || root !== document.getElementById('outline-content')) return unavailable()
-        const rows = Array.from(root.querySelectorAll<HTMLElement>('.outline-item-wrapper'))
-        if (rows.length !== cache.headings.length || rows.some((row,i) => !row.classList.contains('outline-h' + cache.headings[i].level) ||
-            row !== before.pairs[i].element.closest('.outline-item-wrapper'))) return unavailable()
-        const folded = input.folded === true, depth = fold(cache.documentKey,root,folded)
-        if (depth === undefined) return unavailable()
-        if (!before.current() || (folded ? depth !== 1 && depth !== 2 : depth !== 0) ||
-            root.dataset.inkchapterCollapseDepth !== (folded ? String(depth) : undefined) ||
-            [1,2].some(level => root.classList.contains('inkchapter-collapse-to-h' + level) !== (depth === level)))
-          throw new CapabilityError('READBACK_FAILED')
-        let visible = 0, filtered = 0
-        for (const [i,row] of rows.entries()) {
-          const level = cache.headings[i].level
-          if (!root.contains(row) || row.dataset.inkchapterHeadingLevel !== (folded ? String(level) : undefined))
-            throw new CapabilityError('READBACK_FAILED')
-          if (folded && level > depth) {
-            if (getComputedStyle(row).display !== 'none' || row.offsetHeight) throw new CapabilityError('READBACK_FAILED')
-            filtered++
-          }
-          if (row.offsetHeight) visible++
-        }
-        return { folded,depth,total:rows.length,visible,filtered }
-      } },
     { contract:{ ...base,id:'outline.sync',title:'同步大纲编号',description:'仅同步当前可见且逐项对应的大纲，回读每项编号和间距。',
       permissions:['view.control'],effect:'view',editOwnership:'document-exclusive',idempotency:'none' },ready,
       execute() {

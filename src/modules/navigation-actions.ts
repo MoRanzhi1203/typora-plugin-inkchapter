@@ -1,3 +1,4 @@
+import { nativeOutlineBranch, nativeOutlinePanel, readNativeOutlineFold, setNativeOutlineFold } from '../infrastructure/native-outline-fold'
 import { CapabilityError, type ActionSource, type Binding, type Input } from '../core/capability-registry'
 import { object, type Shape } from '../core/contract-schema'
 import { isBodyHeading, matchesNativeHeading, nativeHeadingText } from '../infrastructure/native-heading-text'
@@ -122,9 +123,8 @@ function sectionView(ready: () => boolean,input: Input,source?: ActionSource) {
 
 /** Typora 1.6.7 exposes a per-branch expander only in collapsible mode. Never switch the user's preference. */
 function sectionFold(ready: () => boolean): Binding {
-  const panel = () => document.querySelector<HTMLElement>('#typora-sidebar #outline-content, .typora-sidebar #outline-content')
-  const active = () => ready() && !!panel()?.offsetParent && !document.querySelector('.no-collapse-outline') &&
-    !panel()?.hasAttribute('data-inkchapter-collapse-depth')
+  const panel = () => nativeOutlinePanel(document)
+  const active = () => ready() && !!panel()
   return { contract:{ id:'section.fold',title:'折展大纲中的指定章节',description:'用当前大纲的 sectionId 设置原生分支。仅限可折叠模式下可见且有子标题的节点。',
     schemaVersion:1,target:'document',permissions:['view.control'],effect:'view',editOwnership:'document-exclusive',
     inputSchema:object({ sectionId:handle,folded:{ type:'boolean' } }),outputSchema:object({ line:offset,level:offset,folded:{ type:'boolean' },changed:{ type:'boolean' } }),
@@ -143,13 +143,10 @@ function sectionFold(ready: () => boolean): Binding {
           ids.add(cid); return false
         })) return
         const row = labels[index].closest<HTMLElement>('.outline-item-wrapper')!
-        const toggle = row.querySelector<HTMLElement>(':scope > .outline-item > .outline-expander')
-        const children = row.querySelector<HTMLElement>(':scope > .outline-children')
-        if (!toggle?.offsetWidth || !toggle.offsetHeight || !children?.contains(labels[index + 1]) ||
-            toggle.closest('a,button,input,[contenteditable=true]') || toggle.tagName !== 'SPAN') return
-        const folded = !row.classList.contains('outline-item-open')
-        if (folded !== (getComputedStyle(children).display === 'none') || folded !== (children.offsetHeight === 0)) return
-        return { row,toggle,children,folded,heading:live[index] }
+        const branch = nativeOutlineBranch(row)
+        if (!branch?.toggle.offsetWidth || !branch.toggle.offsetHeight || !branch.children.contains(labels[index + 1]) ||
+            branch.folded !== (branch.children.offsetHeight === 0)) return
+        return { ...branch, heading:live[index] }
       }
       const before = branch()
       if (!before) throw new CapabilityError('CAPABILITY_UNAVAILABLE')
@@ -181,6 +178,21 @@ function sectionLocation(ready: () => boolean): Binding {
     } }
 }
 
+function outlineFold(ready: () => boolean): Binding {
+  return { contract:{ id:'outline.fold', title:'折展整棵大纲', description:'设置当前大纲中所有原生分支的折叠状态。',
+    schemaVersion:1, target:'document', permissions:['view.control'], effect:'view', editOwnership:'document-exclusive',
+    inputSchema:object({ folded:{ type:'boolean' } }),
+    outputSchema:object({ folded:{ type:'boolean' }, depth:offset, total:offset, visible:offset, filtered:offset }),
+    idempotency:'none', preview:false, rollback:'none' },
+    ready: () => ready() && !!readNativeOutlineFold(document),
+    execute(input) {
+      const result = setNativeOutlineFold(document, input.folded === true, ready)
+      if (!result) throw new CapabilityError('READBACK_FAILED')
+      return result
+    },
+  }
+}
+
 export function navigationActions(ready: () => boolean, files?: FileFacts): Binding[] {
   function action(id: string, title: string, description: string, inputSchema: Shape): Binding {
     return { contract: { id, title, description, inputSchema, outputSchema, schemaVersion: 1, target: 'document',
@@ -193,7 +205,7 @@ export function navigationActions(ready: () => boolean, files?: FileFacts): Bind
       } }
   }
   return [
-    ...fileActions(files), sectionLocation(ready), sectionFold(ready),
+    ...fileActions(files), sectionLocation(ready), sectionFold(ready), outlineFold(ready),
     action('section.move','移动章节','把章节及子树移动到同父同级 anchorId 前或后，生成待审预案。',
       object({ sectionId: handle, anchorId: handle, position: { type: 'string', maxLength: 6, enum: ['before','after'] } })),
     action('section.split','拆分章节','在普通段落、完整代码或公式块（block）、直属子树（subtree）前插入同级标题。line 从全文第 1 行计。',

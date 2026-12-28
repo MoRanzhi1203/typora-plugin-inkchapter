@@ -23,8 +23,7 @@
                                OUTSIDE the renderer, so the region divider is
                                pinned to the renderer's top edge instead.
      `#typora-sidebar`    — window.css `#typora-sidebar{...position:fixed}` +
-                            real DOM dumps (inkchapter-outline-dom-dump.json /
-                            inkchapter-dom-probe.json).
+                            the real DOM trace in inkchapter-dom-probe.json.
      `.typ-workspace-tabs` / `.typ-workspace-tab-header` (outer strip) and
      `.typ-tabs` (inner, horizontally scrollable strip) / `.typ-tab` /
      `.typ-tab.active` / `.typ-icon.typ-close`
@@ -1298,7 +1297,6 @@ body.ink-console-docked::after {
   // Use [data-inkchapter-number]::before instead.
 }
 
-@import './heading-numbering/outline-toolbar';
 
 // ══════════════════════════════════════════════════════════
 // Settings page layout v3 — compact, clear sections, reduced nesting

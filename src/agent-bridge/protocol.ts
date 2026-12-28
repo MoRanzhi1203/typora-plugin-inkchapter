@@ -459,7 +459,7 @@ export function structural(tool: unknown, args: unknown) {
     (args.capabilityId === 'document.properties' || args.capabilityId === 'heading.reconcile' || structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || !!nameOwner(args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block','image.locate','diagnostic.locate','diagnostic.panel','section.locate','section.fold','outline.sync','outline.fold'] as const
-export const viewOwner = (id: unknown) => id === 'outline.sync' || id === 'outline.fold' ? 'headings' : id === 'section.locate' || id === 'section.fold' ? 'navigation' : id === 'diagnostic.locate' || id === 'diagnostic.panel' ? 'check' : id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined
+export const viewOwner = (id: unknown) => id === 'outline.sync' ? 'headings' : id === 'outline.fold' || id === 'section.locate' || id === 'section.fold' ? 'navigation' : id === 'diagnostic.locate' || id === 'diagnostic.panel' ? 'check' : id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined
 export function controlsView(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) && viewIds.some(id => id === args.capabilityId)
 }

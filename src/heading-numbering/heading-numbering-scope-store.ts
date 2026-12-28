@@ -13,6 +13,7 @@ import type {
   HeadingNumberingScopeStore,
   HeadingNumberingDocumentOverride,
   SaveHeadingSettingsRequest,
+  HeadingNumberingSwitch,
   DocumentNumberingContext,
   HeadingLevel,
   HeadingLevelStyle,
@@ -366,6 +367,11 @@ export function resolveEffectiveSettings(
     ? deepMergeSettings(store.globalDefault, docOverride.settings)
     : deepCloneSettings(store.globalDefault)
 
+  for (const field of ['enabled', 'headingNumberingVisible'] as const) {
+    const value = docOverride?.switches?.[field]
+    if (typeof value === 'boolean') base[field] = value
+  }
+
   // For non-custom presets, always regenerate levels from the latest
   // preset definition. This ensures preset fixes (like Roman token styles)
   // are picked up without requiring user to re-save settings.
@@ -522,10 +528,24 @@ export function saveHeadingSettings(
         ...existingOverride,
         updatedAt: Date.now(),
         settings: deepCloneSettings(request.settings),
+        switches: undefined,
         formatSource,
       },
     },
   }
+}
+
+/** Update one or both switches without copying inherited format settings. */
+export function saveHeadingSwitches(
+  store: HeadingNumberingScopeStore,
+  documentKey: string | null,
+  switches: Partial<Record<HeadingNumberingSwitch, boolean>>,
+): HeadingNumberingScopeStore {
+  if (!documentKey) return { ...store, globalDefault: { ...store.globalDefault, ...switches } }
+  const existing = store.documentOverrides[documentKey]
+  return { ...store, documentOverrides: { ...store.documentOverrides, [documentKey]: {
+    ...existing, updatedAt: Date.now(), switches: { ...existing?.switches, ...switches },
+  } } }
 }
 
 /**
@@ -571,8 +591,8 @@ export function hasLayoutOverrides(
 /** Restore the format, retaining manual exclusions, paragraph and layout choices. */
 export function inheritHeadingFormat(store: HeadingNumberingScopeStore, id: string): HeadingNumberingScopeStore {
   const local = store.documentOverrides[id]
-  if (!local?.settings && !local?.formatSource) return store
-  const { settings, formatSource, ...rest } = local
+  if (!local?.settings && !local?.formatSource && !local?.switches) return store
+  const { settings, formatSource, switches, ...rest } = local
   if (settings?._overrides && !rest.headingOverrides) rest.headingOverrides = settings._overrides
   if (!Object.keys(rest).some(k => k !== 'updatedAt')) return removeDocumentOverride(store,id)
   return { ...store, documentOverrides: { ...store.documentOverrides, [id]: { ...rest, updatedAt: Date.now() } } }

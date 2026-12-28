@@ -77,8 +77,7 @@ import { changeHeadingOverrides } from './heading-override-resolution'
 import { HeadingOverrideStore } from './heading-override-store'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
-import { OutlineToolbarController } from './outline-toolbar-controller'
-import type { OutlineToolbarCallbacks } from './outline-toolbar-controller'
+import { bindOutlineMenu } from './outline-toolbar-controller'
 import { registerOutlineClickForensic } from './outline-click-forensic'
 import * as logger from '../core/logger'
 import { recordRuntimeAudit, snapshotHeadingCollection, snapshotConfigSource } from './runtime-audit'
@@ -277,6 +276,7 @@ import {
   resolveHeadingLayoutsForStart,
   resolveParagraphLayoutSettings,
   sanitizeHeadingNumberingScopeStore,
+  saveHeadingSwitches,
 } from './heading-numbering-scope-store'
 import { isInkChapterUiEvent } from './plugin-ui-event-guard'
 import {
@@ -461,6 +461,9 @@ export interface ServiceContext {
   getActiveFilePath?: () => string | null
   /** Optional: get the raw markdown content of the current editor. */
   documentHeading?: () => Partial<HeadingNumberingSettings> | undefined
+  writeDocumentHeadingSwitches?: (changes: Partial<Pick<HeadingNumberingSettings, 'enabled' | 'headingNumberingVisible'>>) => void
+  commitHeadingSwitches?: (store: HeadingNumberingScopeStore, check: () => void) => void
+  reportHeadingSwitchFailure?: () => void
   getMarkdown?: () => string
   /** P0 — editor buffer / active tab binding; a mismatch pauses generation. */
   getDocumentBinding?: () => import('../infrastructure/document-binding').DocumentBinding
@@ -476,7 +479,6 @@ export interface ServiceContext {
   prepareIndentMigration?: (path: string, source: string) =>
     ((clean: string) => 'verified' | 'unchanged' | 'uncertain') | undefined
   /** Optional: write diagnostic data to a file (for DOM structure debugging). */
-  writeDiagnosticFile?: (filename: string, data: string) => void
   /** Optional: get cursor absolute offset via EditorSelection API. */
   getCursorOffset?: () => number | null
   /** Optional: set cursor absolute offset via EditorSelection API. */
@@ -1890,7 +1892,8 @@ export class HeadingNumberingService {
     (targets: readonly { element: Element | null; label: string }[]) => void
   >()
   // Outline Toolbar
-  private outlineToolbar: OutlineToolbarController
+  private outlineToolbar?: ReturnType<typeof bindOutlineMenu>
+  private toolbarDocumentKey = ''
 
   // Editor root binding guard
   private boundEditorRoot: HTMLElement | null = null
@@ -1956,19 +1959,6 @@ export class HeadingNumberingService {
     )
     this.outlineController = new OutlineNumberingController()
     this.outlineController.start()
-    // Outline toolbar controller
-    const toolbarCallbacks: OutlineToolbarCallbacks = {
-      isNumberingEnabled: () => this.s.enabled,
-      toggleNumbering: () => this.toggle(),
-      isNumberingVisible: () => this.isHeadingNumberingVisible(),
-      toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
-      writeDiagnosticFile: (filename, data) => {
-        this.ctx.writeDiagnosticFile?.(filename, data)
-      },
-      getHeadings: () => this.outlineController.getCachedHeadings(),
-    }
-    this.outlineToolbar = new OutlineToolbarController(toolbarCallbacks)
-    this.outlineToolbar.start()
 
     // ── Startup catch-up: the markdown editor may already be loaded (its `load`
     // event fired before plugin onload registered the listener). Bind the
@@ -2004,7 +1994,7 @@ export class HeadingNumberingService {
       probeWindow.__inkchapter_outline_sync_probe__ = () => ({
         authoritativeDocumentKey: this.getDocumentKey() ?? null,
         activeFilePath: this.getActiveFilePath() ?? null,
-        toolbarDocumentKey: this.outlineToolbar.getDocumentKey(),
+        toolbarDocumentKey: this.toolbarDocumentKey,
         ...this.outlineController.getSyncProbe(),
       })
       registerOutlineClickForensic()
@@ -2162,7 +2152,7 @@ export class HeadingNumberingService {
       this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
       this.docContext.settingsRevision = this.settingsRevision
       this.lastSnapshot = null
-      this.outlineToolbar.updateAllButtonStates()
+      this.outlineToolbar?.refresh()
       // When numbering was turned off, doRefresh returns early.
       // Must explicitly clear body and outline numbering.
       if (wasEnabled && !this.s.enabled) {
@@ -2187,7 +2177,7 @@ export class HeadingNumberingService {
       this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
       this.docContext.settingsRevision = this.settingsRevision
       this.lastSnapshot = null
-      this.outlineToolbar.updateAllButtonStates()
+      this.outlineToolbar?.refresh()
       if (wasEnabled && !this.s.enabled) {
         this.adapter.clearNumbering()
         this.outlineController.clearOutlineNumbering()
@@ -2433,7 +2423,7 @@ export class HeadingNumberingService {
     this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, library)
     this.docContext.settingsRevision = this.settingsRevision
     this.lastSnapshot = null
-    this.outlineToolbar.updateAllButtonStates()
+    this.outlineToolbar?.refresh()
     this.flushRefresh()
     isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter] FORMAT-RUNTIME-APPLY formatId=${formatId} version=${newVersion} ` +
@@ -2535,7 +2525,7 @@ export class HeadingNumberingService {
       this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
       this.docContext.settingsRevision = this.settingsRevision
       this.lastSnapshot = null
-      this.outlineToolbar.updateAllButtonStates()
+      this.outlineToolbar?.refresh()
       this.flushRefresh()
     }
   }
@@ -3090,11 +3080,14 @@ export class HeadingNumberingService {
     }
 
     this.outlineController.syncDocumentContext(authoritativeKey, reason)
-    this.outlineToolbar.setDocumentKey(authoritativeKey ?? '')
+    if (this.toolbarDocumentKey !== (authoritativeKey ?? '')) {
+      this.toolbarDocumentKey = authoritativeKey ?? ''
+      this.outlineToolbar?.documentChanged()
+    } else this.outlineToolbar?.refresh()
     isRuntimeAuditConsoleRequested() && console.info(
       `[InkChapter Numbering] OUTLINE-DOCUMENT-CONTEXT-SYNC reason=${reason} ` +
       `authoritativeKey=${authoritativeKey ?? 'none'} businessReady=${businessReady} ` +
-      `toolbarKey=${this.outlineToolbar.getDocumentKey() || 'none'}`,
+      `toolbarKey=${this.toolbarDocumentKey || 'none'}`,
     )
   }
 
@@ -3172,10 +3165,44 @@ export class HeadingNumberingService {
     const documentKey = this.getDocumentKey()
     if (!documentKey || documentKey !== this.docContext.documentKey || this.ctx.getDocumentBinding?.().mismatch) return
     if ((this.s[key] !== false) === value) return
-    // saveHeadingNumberingScoped invalidates the snapshot, updates the toolbar
-    // and flushes the effective frame once. Do not clear its new projections.
-    this.saveHeadingNumberingScoped('document', documentKey, { ...this.s, [key]: value })
+    try { this.saveHeadingSwitches('document', documentKey, { [key]: value }) }
+    catch { this.ctx.reportHeadingSwitchFailure?.() }
+  }
+
+  saveHeadingSwitches(scope: HeadingSettingsScope, key: string | null,
+    changes: Partial<Pick<HeadingNumberingSettings, 'enabled' | 'headingNumberingVisible'>>): void {
+    if (scope === 'document' && (!key || key !== this.getDocumentKey() || this.ctx.getDocumentBinding?.().mismatch)) return
+    if (!Object.keys(changes).length) return
+    const check = () => {
+      if (this.disposed || scope === 'document' && (key !== this.getDocumentKey() || this.ctx.getDocumentBinding?.().mismatch)) {
+        throw Error('SOURCE_UNBOUND')
+      }
+    }
+    const local = scope === 'document' && this.ctx.documentHeading?.()
+    if (local && this.ctx.writeDocumentHeadingSwitches &&
+        Object.keys(changes).some(field => Object.hasOwn(local, field))) {
+      check()
+      this.ctx.writeDocumentHeadingSwitches(changes)
+    } else {
+      const next = saveHeadingSwitches(this.scopeStore, scope === 'document' ? key : null, changes)
+      if (this.ctx.commitHeadingSwitches) {
+        this.ctx.commitHeadingSwitches(next, check)
+        this.scopeStore = next
+      } else this.persistScopeStore(next)
+    }
+    this.refreshScope(scope, key)
     this.notifySettingsListeners()
+  }
+
+  bindOutlineNumbering(ready: () => boolean): void {
+    this.outlineToolbar ??= bindOutlineMenu(document, 'numbering', {
+      ready: () => !this.disposed && ready() && !!this.toolbarDocumentKey &&
+        this.toolbarDocumentKey === this.getDocumentKey() && !this.ctx.getDocumentBinding?.().mismatch,
+      isNumberingEnabled: () => this.s.enabled,
+      isNumberingVisible: () => this.isHeadingNumberingVisible(),
+      toggleNumbering: () => this.toggle(),
+      toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
+    })
   }
 
   toggle(): void {
@@ -3606,10 +3633,6 @@ export class HeadingNumberingService {
     this.flushRefresh()
   }
 
-  setOutlineFold(key: string, root: HTMLElement, folded: boolean) {
-    if (this.getDocumentKey() !== key) return
-    return this.outlineToolbar.setFolded(key,root,folded)
-  }
 
   currentOutlineFrame() {
     return this.outlineController.currentFrame(this.getDocumentKey(),this.adapter.collectHeadingBindings())
@@ -3734,7 +3757,7 @@ export class HeadingNumberingService {
     this.store.dispose()
     this.levelRangeEnforcer.dispose()
     this.outlineController.stop()
-    this.outlineToolbar.stop()
+    this.outlineToolbar?.dispose()
     this.effectiveHeadingLabelListeners.clear()
     // Persist (or drop) the debounced sidecar write; never leave a timer that
     // fires against a stale document key after unload.
@@ -12404,7 +12427,7 @@ export class HeadingNumberingService {
           // Authoritative documentKey MUST be read AFTER refreshDocumentContext():
           // the active file may only become available after the editor context refresh.
           this.syncOutlineDocumentContext('editor-load')
-          this.outlineToolbar.reinitialize()
+          this.outlineToolbar?.documentChanged()
           queueMicrotask(() => this.requestRefresh('initial-load'))
           this.scheduleTail('decoration-repair', TAIL_REFRESH_MS)
           // Reconstruct paragraph indent overrides from sidecar after DOM settles
@@ -12501,7 +12524,7 @@ export class HeadingNumberingService {
         this.outlineController.bumpRenderVersion()
         this.outlineController.reinitialize()
         this.syncOutlineDocumentContext('file-open')
-        this.outlineToolbar.reinitialize()
+        this.outlineToolbar?.documentChanged()
         this.overrideStore = null // Invalidate override store for new doc
         queueMicrotask(() => {
           if (version !== this.renderVersion) { return }
@@ -12550,8 +12573,8 @@ export class HeadingNumberingService {
         this.lastSnapshot = null
         this.outlineController.bumpRenderVersion()
         this.outlineController.reinitialize()
-        this.outlineToolbar.reinitialize()
-        this.outlineToolbar.setDocumentKey(newDocKey ?? '')
+        this.outlineToolbar?.documentChanged()
+        this.toolbarDocumentKey = newDocKey ?? ''
         this.overrideStore = null
         queueMicrotask(() => {
           if (version !== this.renderVersion) { return }

@@ -1,3 +1,4 @@
+import { bindOutlineMenu } from '../heading-numbering/outline-toolbar-controller'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { TocNumberingController, type TocHeadingTarget } from '../navigation/toc-numbering-controller'
 import { startTocNavigation, type TocNavigationSettings } from '../navigation/toc-numbering-lifecycle'
@@ -19,6 +20,12 @@ export function activateNativeToc(host: NavigationHost): void {
     ...host, controller: new TocNumberingController(() => document.getElementById('write')),
     initialSettings: host.readSettings(),
   })
+}
+
+export function activateOutlineFolding(ready: () => boolean, host: Pick<NavigationHost, 'onDocumentChange' | 'register'>): void {
+  const menu = bindOutlineMenu(document, 'folding', ready)
+  host.register(menu.dispose)
+  host.onDocumentChange(menu.documentChanged)
 }
 
 export function insertTocCommand(host: {

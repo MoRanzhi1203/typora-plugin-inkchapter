@@ -1,7 +1,7 @@
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PackageHost } from './package-host'
 import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
-import { inheritHeadingFormat, resolveEffectiveSettings, saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
+import { inheritHeadingFormat, resolveEffectiveSettings, saveHeadingSettings, saveHeadingSwitches } from '../heading-numbering/heading-numbering-scope-store'
 import { readHeadingStore } from './heading-scope'
 import { hasExplicitDocumentHeadingFormat } from '../heading-numbering/heading-display-plan'
 import { isAdaptiveNumberingStyleExplicit } from '../heading-numbering/numbering-persistence-settings'
@@ -9,21 +9,32 @@ import { planHeadingNumberPersistence } from '../heading-numbering/heading-numbe
 import type { SourceSession } from './source-session'
 import { reviewHeadings, describeHeadings, ReviewError } from './heading-source-review'
 import './heading-preferences.scss'
+import type { HeadingNumberingScopeStore } from '../heading-numbering/heading-types'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
 
 type Prefs = PackageHost['settings']
 export class HeadingPage extends SettingTab {
   get name() { return '标题编号' }
   private global = false
+  private offSettings?: () => void
+  private offDocument?: () => void
   constructor(private prefs: Prefs, private key: () => string | null, private persistence: NumberingPersistenceService,
-    private signal: AbortSignal, private session: SourceSession) { super() }
-  onhide() { this.containerEl.replaceChildren() }
+    private signal: AbortSignal, private session: SourceSession,
+    private watchDocument?: (listener: () => void) => () => void,
+    private commitSwitches?: (store: HeadingNumberingScopeStore, check: () => void) => void) { super() }
+  onhide() {
+    this.offSettings?.()
+    this.offDocument?.()
+    this.offSettings = this.offDocument = undefined
+    this.containerEl.replaceChildren()
+  }
   onshow() {
     this.onhide()
     const { prefs, persistence } = this
     const generation = this.session.generation
     const id = this.key(), scope = id && !this.global ? 'document' : 'global'
-    const original = readHeadingStore(prefs), local = scope === 'document' ? id : null
+    let original = readHeadingStore(prefs)
+    const local = scope === 'document' ? id : null
     const { effectiveSettings: values, source } = resolveEffectiveSettings(original, local, prefs.get('formatLibrary'))
     const readPersistence = () => {
       const config = persistence.getConfig()
@@ -59,6 +70,10 @@ export class HeadingPage extends SettingTab {
     const algorithm = !configured || saved.adaptiveNumberingStyle === 'document' ? 'document' : 'plugin'
     const adaptive = choose('已有编号', [['document','自动识别文档格式'], ['plugin','按设置格式补齐']], algorithm)
     const visible = choose('显示标题编号', [['yes','显示'], ['no','隐藏']], values.headingNumberingVisible === false ? 'no' : 'yes')
+    const switchesChanged = () => ({
+      ...(enabled.checked !== values.enabled ? { enabled: enabled.checked } : {}),
+      ...(visibilityChanged() ? { headingNumberingVisible: visible.value === 'yes' } : {}),
+    })
     const visibilityChanged = () => (visible.value === 'yes') !== (values.headingNumberingVisible !== false)
     const draft = () => {
       const preset = PRESET_LIST.find(p => p.key === style.value && p.key !== values.preset)
@@ -110,15 +125,25 @@ export class HeadingPage extends SettingTab {
         if (!unchanged()) {
           status.textContent = '文档或设置已变化，请取消后重新确认。'; return
         }
-        action(); this.onshow()
+        try { action(); this.onshow() }
+        catch { status.textContent = '无法保存配置，请检查配置文件或重新打开文档。' }
       }
       actions.append(b)
     }
     control('应用', () => {
       const { preset, next } = draft()
-      if (preset || visibilityChanged() || enabled.checked !== values.enabled || start.value !== (values.numberingStart ?? 'h2')) {
+      if (preset || start.value !== (values.numberingStart ?? 'h2')) {
         prefs.set('headingNumberingScopes', saveHeadingSettings(original, { scope, documentKey: local, settings: next,
           formatSource: preset ? next.formatSource : undefined }))
+      } else {
+        const changes = switchesChanged()
+        if (Object.keys(changes).length) {
+          const next = saveHeadingSwitches(original, local, changes)
+          if (this.commitSwitches) this.commitSwitches(next, () => {
+            if (!unchanged() || this.signal.aborted) throw Error('CONFIG_CONFLICT')
+          })
+          else prefs.set('headingNumberingScopes', next)
+        }
       }
       if (adaptive.value !== algorithm) {
         persistence.setSettings({ existingNumberPolicy: 'adaptive',
@@ -134,6 +159,26 @@ export class HeadingPage extends SettingTab {
     cancel.onclick = () => this.onshow()
     actions.append(cancel)
     this.containerEl.append(status, review)
+    this.offSettings = prefs.onChange('headingNumberingScopes', () => {
+      if (!this.containerEl.isConnected || this.signal.aborted || id !== this.key()) return
+      const latest = readHeadingStore(prefs)
+      const { effectiveSettings: saved } = resolveEffectiveSettings(latest, local, prefs.get('formatLibrary'))
+      const omitSwitches = ({ enabled, headingNumberingVisible, ...format }: typeof values) => format
+      if (JSON.stringify(omitSwitches(saved)) !== JSON.stringify(omitSwitches(values))) {
+        if (!dirty()) this.onshow()
+        return
+      }
+      if (enabled.checked === values.enabled) enabled.checked = saved.enabled
+      if (!visibilityChanged()) visible.value = saved.headingNumberingVisible === false ? 'no' : 'yes'
+      values.enabled = saved.enabled
+      values.headingNumberingVisible = saved.headingNumberingVisible
+      original = latest
+      review.replaceChildren()
+      showDraft()
+    })
+    this.offDocument = this.watchDocument?.(() => {
+      if (this.containerEl.isConnected && !this.signal.aborted && (id !== this.key() || generation !== this.session.generation)) this.onshow()
+    })
     if (!local) return
     const operation = (action: 'adopt' | 'remove', title: string) => {
       const start = document.createElement('button')

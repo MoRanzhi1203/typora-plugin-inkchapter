@@ -1,11 +1,18 @@
 ::highlight(inkchapter-heading-prefix) { color: transparent; text-shadow: none; }
 
-/* A draft preview is generated content, never a text node in Typora's editor. */
+/* The preview shares ::before with Typora's focused H3–H6 level badge.
+ * Keep the number inline and styled like the title even when the caret enters it. */
 body:not(.typora-sourceview-on) #write > :is(h1,h2,h3,h4,h5,h6).inkchapter-numbered-heading[data-inkchapter-heading-number]::before {
   content: attr(data-inkchapter-heading-number) !important;
   display: inline;
   position: static;
+  float: none;
+  font: inherit;
   color: inherit;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  vertical-align: baseline;
   pointer-events: none;
   user-select: none;
 }

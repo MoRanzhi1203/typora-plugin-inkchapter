@@ -10,7 +10,7 @@ import { requireSource } from './source-safety-entry'
 import { acquireToc } from './shared-toc'
 import { navigationFiles } from './navigation-files'
 import { navigationActions } from './navigation-actions'
-import { insertTocCommand } from './navigation'
+import { activateOutlineFolding, insertTocCommand } from './navigation'
 
 class NavigationPage extends SettingTab {
   get name() { return '目录与导航' }
@@ -26,7 +26,9 @@ export const activate: PackageFeature = (host, scope) => {
   const { session } = requireSource(scope)
   const drag = new NativeDragBridge()
   scope.provide('navigation.files',navigationFiles(app.workspace,undefined,editor))
-  for (const action of navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
+  const ready = () => !scope.signal.aborted && !session.disposed && !session.binding().mismatch &&
+    !document.body.classList.contains('typora-sourceview-on')
+  for (const action of navigationActions(ready,{
     active:() => app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),app.vault?.path),
     bridge:() => drag,adapter:() => undefined,
   })) scope.expose(action)
@@ -36,6 +38,14 @@ export const activate: PackageFeature = (host, scope) => {
     info: message => session.tasks.info(message), warning: message => session.tasks.warning(message),
   })
   scope.own(app.commands.register({ ...insert, id: 'ranzhi.inkchapter:' + insert.id }))
+  activateOutlineFolding(ready, {
+    register: dispose => scope.own(dispose),
+    onDocumentChange: listener => {
+      for (const event of ['file:open', 'active-leaf:change']) {
+        scope.own(app.workspace.on(event as never, listener as never))
+      }
+    },
+  })
   const documentKey = documentKeyReader(app)
   const read = () => settings.get('ui')
   acquireToc(host, scope, 'navigation')

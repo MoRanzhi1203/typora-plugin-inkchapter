@@ -144,7 +144,7 @@ import { managedHeadingPrefix, protectHeadingNumbers, protectSourceHeadings } fr
 import { HeadingNumberingService } from './heading-numbering/heading-numbering-service'
 import { transferStatus, treeRoot } from './modules/file-actions'
 import { navigationActions } from './modules/navigation-actions'
-import { activateNativeToc, insertTocCommand } from './modules/navigation'
+import { activateNativeToc, activateOutlineFolding, insertTocCommand } from './modules/navigation'
 import type { ServiceContext } from './heading-numbering/heading-numbering-service'
 import { HeadingDomAdapter } from './infrastructure/heading-dom-adapter'
 import {
@@ -210,7 +210,6 @@ import { pruneWindowReceipts } from './runtime/window-receipt-retention'
 import {
   INKCHAPTER_PLUGIN_ID,
   buildInkChapterGlobalLoadAudit,
-  isAllowedDiagnosticSidecarName,
   resolveInkChapterPathAuthority,
   resolveInkChapterStorageRoot,
   toInkChapterDocumentContext,
@@ -2551,6 +2550,9 @@ export default class extends Plugin<InkChapterSettings> {
       getDocumentEpoch: () => this.source.generation,
       getSourceRevision: () => this.source.revision,
       documentHeading: () => this.properties.current().heading,
+      writeDocumentHeadingSwitches: changes => this.properties.capture().apply({ heading: changes }),
+      commitHeadingSwitches: (next, check) => pluginSettings.commitNumbering('headingNumberingScopes', next, check),
+      reportHeadingSwitchFailure: () => this.tasks.warning('无法保存当前文档的标题编号设置，请检查文档和配置状态。'),
       pendingHeadingDecorations: snapshot => this.numberingPersistence?.pendingDecorations(snapshot.headings, snapshot),
       reconcileClearHistory: (root, changes) => {
         this.numberingPersistence?.reconcileClearHistory()
@@ -2574,17 +2576,6 @@ export default class extends Plugin<InkChapterSettings> {
       reloadContentPreservingUndo: (markdown: string) => {
         this.assertDocumentBinding('reloadContentPreservingUndo')
         this.source.commit(markdown, 'numbering')
-      },
-      writeDiagnosticFile: (filename: string, data: string) => {
-        try {
-          // V1.1-GLOBAL §7 — diagnostics are plugin-owned sidecars: they go to the
-          // resolved storage root (user-level for a non-vault folder) and never
-          // create a `.typora` inside a plain document folder.
-          if (!storageRoot || !isAllowedDiagnosticSidecarName(filename)) return
-          const dp = path.join(storageRoot, '.typora', filename)
-          fs.mkdirSync(path.dirname(dp), { recursive: true })
-          fs.writeFileSync(dp, data, 'utf8')
-        } catch { /* fail-open */ }
       },
       getCursorOffset: () => {
         try { return this.app.features.markdownEditor.selection.getCursor() } catch { return null }
@@ -2631,6 +2622,14 @@ export default class extends Plugin<InkChapterSettings> {
           ? listener => this.register(numberingService.subscribeEffectiveHeadingLabels(listener))
           : undefined,
         register: dispose => this.register(dispose),
+      })
+      activateOutlineFolding(() => !this.source.disposed && !this.source.binding().mismatch, {
+        register: dispose => this.register(dispose),
+        onDocumentChange: listener => {
+          for (const event of ['file:open', 'active-leaf:change']) {
+            this.register(this.app.workspace.on(event as never, listener as never))
+          }
+        },
       })
     } catch (e) {
       // Typora's native TOC continues to render from Markdown even if the
@@ -2714,6 +2713,7 @@ export default class extends Plugin<InkChapterSettings> {
       if (this.numberingService) {
         this.register(this.numberingService.onSettingsChanged(persistence.refreshEditor))
         this.register(this.numberingService.subscribeEffectiveHeadingLabels(persistence.refreshStructure))
+        this.numberingService.bindOutlineNumbering(() => !this.source.disposed && this.numberingPersistence === persistence)
       }
       this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile(),
         source => {
@@ -5098,7 +5098,7 @@ export default class extends Plugin<InkChapterSettings> {
       library: [], // Required owner of the GitHub provider, even without standalone actions.
       github: [resourceSummary(() => this.resourceSnapshot)],
       'source-safety': [selectionAction(() => this.source.lease()), ...documentPropertyActions(this.properties,()=>this.propertyLayers?.().effective)],
-      navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
+      navigation: navigationActions(() => !this.source.disposed && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),{
         active:() => this.app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),vaultRoot),
         bridge:() => this.nativeDragBridge,adapter:() => this.fileTreeDragAdapter,
       }),
@@ -5111,8 +5111,7 @@ export default class extends Plugin<InkChapterSettings> {
       'code-fold': foldActions(() => this.documentUtilities?.host),
       headings: [...headingActions(() => this.numberingPersistence),
         ...outlineActions(() => !!this.numberingService && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
-          () => this.numberingService?.currentOutlineFrame(),
-          (key,root,folded) => this.numberingService?.setOutlineFold(key,root,folded)), numberedCopyAction(
+          () => this.numberingService?.currentOutlineFrame()), numberedCopyAction(
         () => !!this.objectNumberingPersistence && !this.source.binding().mismatch && !document.body.classList.contains('typora-sourceview-on'),
         scope => numberedCopy(document,editor,
           () => this.objectNumberingPersistence!.materializeNumberedMarkdown(this.source.lease().markdown).objectPlan.nextMarkdown,scope))],

@@ -2,9 +2,8 @@ import { DocumentPropertiesSession } from './document-properties-session'
 import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
 import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
-import { OutlineToolbarController } from '../heading-numbering/outline-toolbar-controller'
-import { saveHeadingSettings } from '../heading-numbering/heading-numbering-scope-store'
-import '../heading-numbering/outline-toolbar.scss'
+import { bindOutlineMenu } from '../heading-numbering/outline-toolbar-controller'
+import { saveHeadingSwitches } from '../heading-numbering/heading-numbering-scope-store'
 import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
 import type { TyporaUndoApi } from '../infrastructure/typora-adapter'
@@ -66,8 +65,8 @@ export const activate: PackageFeature = (host, scope) => {
     if (scope.signal.aborted) return
     const next = document.getElementById('write'), id = key()
     if (bound !== id || root !== next || !current()) clear()
+    toolbar.refresh()
     if (!current() || !id || !next) return
-    if (toolbar.getDocumentKey() !== id) toolbar.setDocumentKey(id)
     root = next; bound = id
     adapter.setEditorRoot(root)
     const { config } = effective()
@@ -129,8 +128,7 @@ export const activate: PackageFeature = (host, scope) => {
   persistence.bindEditor()
   for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
   for (const action of outlineActions(current,() => current() && bound === key() && root === document.getElementById('write')
-    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined,
-    (id,panel,folded) => toolbar.setFolded(id,panel,folded))) scope.expose(action)
+    ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined)) scope.expose(action)
   scope.expose(numberedCopyAction(current, target => numberedCopy(document,editor,() => {
     const markdown = session.lease().markdown
     return source.numberedCopy(markdown) ?? persistence.materializeHeadingCopy(markdown).nextMarkdown
@@ -144,28 +142,29 @@ export const activate: PackageFeature = (host, scope) => {
   scope.own(() => { if (pending !== undefined) cancelAnimationFrame(pending); clear(); outline.stop() })
   const toggle = (field: 'enabled' | 'headingNumberingVisible') => {
     const documentKey = key()
-    if (!current() || !documentKey || bound !== documentKey) return
+    if (!boundDocument() || !documentKey) return
     const store = readHeadingStore(settings)
     const config = effective().config
-    settings.set('headingNumberingScopes', saveHeadingSettings(store, {
-      scope: 'document', documentKey, settings: { ...config, [field]: config[field] === false },
-    }))
+    try {
+      host.configuration.commitNumbering('headingNumberingScopes', saveHeadingSwitches(store, documentKey, { [field]: config[field] === false }), () => {
+        if (!boundDocument() || key() !== documentKey) throw Error('SOURCE_UNBOUND')
+      })
+    } catch { session.tasks.warning('无法保存当前文档的标题编号设置，请检查文档和配置状态。') }
   }
-  const toolbar = new OutlineToolbarController({
+  const toolbar = bindOutlineMenu(document, 'numbering', {
+    ready: boundDocument,
     isNumberingEnabled: () => effective().config.enabled,
     isNumberingVisible: () => effective().config.headingNumberingVisible !== false,
     toggleNumbering: () => toggle('enabled'),
     toggleNumberingVisibility: () => toggle('headingNumberingVisible'),
-    getHeadings: () => outline.getCachedHeadings(),
   })
-  scope.own(() => toolbar.stop())
+  scope.own(toolbar.dispose)
   scope.own(settings.onChange('headingNumberingScopes', () => {
-    toolbar.updateAllButtonStates()
+    toolbar.refresh()
     persistence.refreshEditor()
   }))
-  toolbar.start()
   outline.start()
-  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); observe(); refreshMetadata() }) as never))
+  for (const event of ['file:open','active-leaf:change']) scope.own(app.workspace.on(event as never, (() => { clear(); toolbar.documentChanged(); observe(); refreshMetadata() }) as never))
   const watch = new MutationObserver(records => {
     if (watched !== document.getElementById('write')) { observe(); refreshMetadata(); return }
     if (records.some(r=>r.target===document.body || r.target===watched &&
@@ -199,7 +198,11 @@ export const activate: PackageFeature = (host, scope) => {
     const result = persistence.runSync('command-fill-missing', 'source', 'preserve')
     if (!result.ok) session.tasks.warning('未能写入标题编号，请检查文档状态。')
   } }))
-  const view = new HeadingPage(settings, key, persistence, scope.signal, session)
+  const view = new HeadingPage(settings, key, persistence, scope.signal, session, listener => {
+    const off = ['file:open', 'active-leaf:change'].map(event =>
+      app.workspace.on(event as never, listener as never))
+    return () => off.forEach(dispose => dispose())
+  }, (next, check) => host.configuration.commitNumbering('headingNumberingScopes', next, check))
   scope.own(home.addPage({ id: 'headings', title: view.name, view }))
   observe()
 }
