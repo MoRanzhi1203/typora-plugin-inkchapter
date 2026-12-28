@@ -11,7 +11,7 @@ export interface FileVersion extends ContentVersion {
   physical: string
   modified: string
 }
-export type VersionState = 'normal' | 'dirty' | 'external' | 'conflict' | 'synchronized' | 'missing' | 'unknown' | 'identity'
+export type VersionState = 'normal' | 'dirty' | 'external' | 'conflict' | 'synchronized' | 'missing' | 'unknown' | 'identity' | 'unverified'
 
 export function sameDisk(a: FileVersion, b: FileVersion): boolean {
   return a.document === b.document && a.physical === b.physical && a.sha === b.sha
@@ -19,7 +19,7 @@ export function sameDisk(a: FileVersion, b: FileVersion): boolean {
 
 export function versionState(base: FileVersion | undefined, local: ContentVersion, disk: FileVersion): VersionState {
   if (!disk.text || !local.text) return 'unknown'
-  if (!base) return local.text === disk.text ? 'synchronized' : 'identity'
+  if (!base) return local.text === disk.text ? 'synchronized' : 'unverified'
   if (base.document !== disk.document) return 'identity'
   if (sameDisk(base, disk)) return local.text === disk.text ? 'normal' : 'dirty'
   // Same decoded text alone cannot justify accepting BOM/EOL drift or a replaced file.

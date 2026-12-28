@@ -3,7 +3,7 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
-import { DocumentRecoveryStore, SnapshotWriteFailure } from '../infrastructure/document-recovery-store'
+import { DocumentRecoveryStore, exportRecoveryCopy, SnapshotWriteFailure } from '../infrastructure/document-recovery-store'
 import { describe, sampleDisk } from '../infrastructure/document-version-io'
 import { documentWatchStats, watchDocument } from '../infrastructure/document-file-watch'
 import { commitSource } from '../infrastructure/document-source-transaction'
@@ -56,7 +56,36 @@ it('shares one real watch, distinguishes delete, recreate and atomic replace, an
   fs.writeFileSync(file,'new'); await vi.waitFor(()=>expect(p.active?.record.parts.disk?.sha).toBe(describe('new').sha))
   fs.writeFileSync(file+'.tmp',initial); fs.renameSync(file+'.tmp',file)
   await vi.waitFor(()=>expect(p.status).toBe('identity'))
+  expect(protectionNotice(p)?.detail).toBe('文件身份已变化。')
   expect(hit).toHaveBeenCalled(); stop(); p.dispose(); expect(documentWatchStats(file)).toEqual({handles:0,sessions:0,retries:0})
+})
+it.each(['\n','\r\n'])('classifies an unverified opening without altering the fenced text or either version (%j)', eol=>{
+  const {file,p,guard,store,live,dir} = setup()
+  p.detach()
+  const original = ['# Title','','~~~js','const value = 1','~~~','','',''].join(eol)
+  const rendered = original.slice(0,-eol.length).replace(/\r\n/g,'\n')
+  fs.writeFileSync(file,original)
+  live.markdown = rendered
+  p.bind(file,rendered)
+  expect(guard.base).toBeUndefined()
+  expect(p.allowsNativeSave(live)).toBe(false)
+  expect(p.status).toBe('unverified')
+  expect(protectionNotice(p)).toMatchObject({title:'编辑版本待核对',action:'比较版本'})
+  const entry = p.active!
+  expect(entry.record.parts.base).toBeUndefined()
+  expect(store.read(entry,'disk')).toEqual(Buffer.from(original))
+  expect(store.read(entry,'local')).toEqual(Buffer.from(rendered))
+  expect(fs.readFileSync(exportRecoveryCopy(dir,'disk',store.read(entry,'disk')))).toEqual(Buffer.from(original))
+  expect(fs.readFileSync(exportRecoveryCopy(dir,'local',store.read(entry,'local')))).toEqual(Buffer.from(rendered))
+  expect(fs.readFileSync(file)).toEqual(Buffer.from(original))
+
+  // Explicitly adopt the verified disk text. The recovery path must restore
+  // every original newline and fence before releasing the save veto.
+  expect(p.apply(p.prepare(p.preview(),original,entry))).toBe('resolved')
+  expect(guard.base?.sha).toBe(describe(original).sha)
+  expect(p.allowsNativeSave(live)).toBe(true)
+  expect(live.markdown).toBe(original)
+  expect(fs.readFileSync(file)).toEqual(Buffer.from(original))
 })
 it('preserves a captured external version after native overwrite, dismissal, restart and removal of original',()=>{
   const {p,guard,live,file,store,create} = setup()

@@ -89,3 +89,15 @@ it('rejects a second click and an ownership change while confirmation is open',(
   expect(state.prepare).not.toHaveBeenCalled();expect(state.apply).not.toHaveBeenCalled()
   state.session++;suspend(false);expect(document.querySelector('.ic-recovery')).toBeNull()
 })
+
+it('offers independent copies if Typora cannot restore the exact Markdown',()=>{
+  const {view,click,state,confirm}=fixture()
+  state.status='unverified'
+  confirm.mockReturnValue(true)
+  state.apply.mockImplementationOnce(()=>{ throw Error('SOURCE_READBACK_FAILED') })
+  view.update(); click('比较版本'); click('加载磁盘版本')
+  const panel=document.querySelector('.ic-recovery')!
+  expect(panel.querySelector('.ic-recovery-note')?.textContent).toContain('Typora 未能完整恢复这个版本')
+  expect([...panel.querySelectorAll('button')].find(button=>button.textContent==='另存两个版本')?.disabled).toBe(false)
+  expect(state.apply).toHaveBeenCalledTimes(1)
+})

@@ -17,6 +17,7 @@ export function protectionNotice(service: DocumentProtection): ProtectionNotice 
   if (status==='pending-save') return notice('等待保存',service.changed?'编辑已变化，请重新比较后再保存。':'请核对编辑内容后使用原生保存。','编辑器与磁盘一致后解除保护。')
   if (status==='external' && !service.changed) return notice('文件已更新','当前文件已被外部程序修改。',both?'已保留外部版本。':'外部版本待核验。','查看变化')
   if (status==='conflict'||status==='external') return notice('文档版本冲突',service.changed?'当前编辑已变化，请重新核对。':'当前编辑与磁盘文件存在不同修改。',both?'双方版本已备份。':'最新版本尚待核验，请暂缓保存。','比较版本')
+  if (status==='unverified') return notice('编辑版本待核对','编辑缓冲区与磁盘原件不同，尚未建立同步基线。',both?'已保留两份版本，请比较后处理。':'请暂缓覆盖原件，先另存编辑内容。','比较版本')
   if (status==='missing'||status==='identity'||status==='unknown') return notice('文件状态异常',status==='missing'?'文件已移动或删除。':status==='identity'?'文件身份已变化。':'无法确认当前磁盘内容。',verified?'已保留采样时的编辑版本。':'请先另存编辑内容。')
   if (service.watcherFailed) return notice('文件监听暂不可用','保存前仍将核对磁盘版本。','无法保证及时发现外部修改。')
   return null
@@ -134,8 +135,12 @@ export class DocumentRecoveryView {
     panel.append(header,note,body)
     panel.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape' && !e.isComposing) later() }
     document.body.append(panel)
-    const fail = () => { note.textContent = '版本、权限或完整性检查未通过。请重新比较，勿覆盖原件。' }
-    const safe = (fn:()=>void) => () => { if (this.dialog === panel && !this.busy && this.available()) try { fn() } catch { fail() } }
+    const fail = (error:unknown) => {
+      note.textContent = error instanceof Error && error.message === 'SOURCE_READBACK_FAILED'
+        ? 'Typora 未能完整恢复这个版本。请勿覆盖原件，可以先选择「另存两个版本」。'
+        : '版本、权限或完整性检查未通过。请重新比较，勿覆盖原件。'
+    }
+    const safe = (fn:()=>void) => () => { if (this.dialog === panel && !this.busy && this.available()) try { fn() } catch (error) { fail(error) } }
     const history = safe(()=>{
       body.replaceChildren()
       const records = this.service.store.list()

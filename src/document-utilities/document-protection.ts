@@ -272,7 +272,8 @@ export class DocumentProtection {
       this.stale = false
       if (this.fingerprint === fingerprint) { if (wasStale) this.notify(); return }
       const prior = this.latest
-      if (prior && disk && state!=='identity' && state!=='unknown' && disk.version.text === describe(lease.markdown).text && this.blocked && !this.failed) {
+      if (prior && disk && state!=='identity' && state!=='unknown' && state!=='unverified' &&
+          disk.version.text === describe(lease.markdown).text && this.blocked && !this.failed) {
         const outside = prior.record.parts.disk
         if (outside && outside.sha === disk.version.sha && this.cleanUpdate && base && prior.record.parts.local?.text === base.version.text) {
           // Only a clean, verified external refresh can settle without an explicit conflict decision.
