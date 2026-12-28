@@ -58,6 +58,12 @@
     }
   }
   .ic-doc-detail { max-height: 48%; overflow: auto; overflow-wrap: anywhere; }
+  .ic-doc-detail > section > strong {
+    display: block;
+    font-size: inherit;
+    margin-block: 6px;
+    overflow-wrap: anywhere;
+  }
   .ic-doc-detail:empty, .ic-doc-actions:empty { display: none; }
   form label { width: 100%; display: flex; align-items: center; gap: 8px; }
   pre { white-space: pre-wrap; max-height: 170px; overflow: auto; user-select: text; }
