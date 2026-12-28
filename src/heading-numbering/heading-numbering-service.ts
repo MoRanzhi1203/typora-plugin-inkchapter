@@ -2140,7 +2140,7 @@ export class HeadingNumberingService {
     this.notifySettingsListeners()
   }
 
-  private refreshScope(scope: HeadingSettingsScope, documentKey: string | null): void {
+  private refreshScope(scope: HeadingSettingsScope, documentKey: string | null, visibilityOnly = false): void {
     this.settingsRevision++
 
     // Reload document context if current document is affected
@@ -2149,8 +2149,11 @@ export class HeadingNumberingService {
       const wasEnabled = this.docContext.effectiveSettings.enabled
       this.docContext = resolveEffectiveSettings(this.scopeStore, currentKey, this.getFormatLibrary())
       this.docContext.settingsRevision = this.settingsRevision
-      this.lastSnapshot = null
       this.outlineToolbar?.refresh()
+      // Display is consumed by SourceHeadingView through the settings event.
+      // It does not invalidate the heading inventory, numbering rules or layout.
+      if (visibilityOnly) return
+      this.lastSnapshot = null
       // When numbering was turned off, doRefresh returns early.
       // Must explicitly clear body and outline numbering.
       if (wasEnabled && !this.s.enabled) {
@@ -3188,7 +3191,8 @@ export class HeadingNumberingService {
         this.scopeStore = next
       } else this.persistScopeStore(next)
     }
-    this.refreshScope(scope, key)
+    this.refreshScope(scope, key, changes.enabled === undefined &&
+      !(local && this.ctx.writeDocumentHeadingSwitches && Object.hasOwn(local, 'headingNumberingVisible')))
     this.notifySettingsListeners()
   }
 

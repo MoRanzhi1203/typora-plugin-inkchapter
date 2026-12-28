@@ -41,6 +41,7 @@ export function captureHeadingCaret() {
 }
 
 const HIDDEN_PREFIX = 'data-inkchapter-hidden-heading-prefix'
+const HIDE_PREFIXES = 'data-inkchapter-hide-heading-prefixes'
 const selector = '#write > :is(h1,h2,h3,h4,h5,h6)'
 
 export function sourceHeadingRanges(plan: HeadingNumberPersistencePlan, root: Document): Range[] {
@@ -204,7 +205,6 @@ export class SourceHeadingView {
   private paint = () => {
     this.frame = undefined
     this.unmark()
-    if (!this.hidden) this.restorePrefixes()
     const plan = (this.hidden || this.counters) && this.read?.()
     let ranges = plan && !document.body.classList.contains('typora-sourceview-on') ? sourceHeadingRanges(plan, document) : []
     if (this.hidden) {
@@ -233,6 +233,7 @@ export class SourceHeadingView {
       const decoration = hidePrefix(range)
       if (decoration) this.decorations.push(decoration)
     }
+    document.body.toggleAttribute(HIDE_PREFIXES, this.hidden && this.decorations.length > 0)
     this.observer?.takeRecords()
   }
   sync(hidden: boolean, read: () => HeadingNumberPersistencePlan | null) {
@@ -246,7 +247,9 @@ export class SourceHeadingView {
       this.counters = hasThemeCounter()
     }
     this.observeContent()
-    if (!hidden) this.restorePrefixes()
+    // Keep source-bound inline leaves stable across display-only changes.
+    // The document/module cleanup path removes every decoration.
+    if (!hidden) document.body.removeAttribute(HIDE_PREFIXES)
     if (this.hidden || this.counters || this.marked.length) this.schedule()
   }
   private observeContent() {
@@ -270,6 +273,7 @@ export class SourceHeadingView {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame)
     this.frame = undefined; this.read = undefined
     this.unmark()
+    document.body.removeAttribute(HIDE_PREFIXES)
     this.restorePrefixes()
   }
 }

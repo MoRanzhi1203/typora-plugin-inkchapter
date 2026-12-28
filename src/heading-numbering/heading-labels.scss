@@ -1,5 +1,5 @@
 @media screen {
-  body:not(.typora-sourceview-on) :is(#write, #outline-content) [data-inkchapter-hidden-heading-prefix] {
+  body[data-inkchapter-hide-heading-prefixes]:not(.typora-sourceview-on) :is(#write, #outline-content) [data-inkchapter-hidden-heading-prefix] {
     display: none !important;
   }
 }

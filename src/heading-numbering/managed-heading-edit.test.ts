@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { isHeadingCounter, sourceHeadingRanges } from './source-heading-view'
+import { isHeadingCounter, SourceHeadingView, sourceHeadingRanges } from './source-heading-view'
 import { planHeadingNumberPersistence } from './heading-number-persistence'
 import { afterEach, expect, it } from 'vitest'
 import { managedHeadingPrefix, protectHeadingNumbers } from './managed-heading-edit'
@@ -105,4 +105,30 @@ it('locates a verified nested label and its dedicated source gap in the editor, 
   expect(ranges.map(r => r.toString())).toEqual(['1.', ' ', '1. ', '1. '])
   expect(document.body.innerHTML).toBe(before)
   expect(plan.nextMarkdown).toBe(md)
+})
+
+it('reuses source-bound prefix nodes across visibility changes and unwraps them on teardown', async () => {
+  const plan = planHeadingNumberPersistence('# Document\n## 1. Topic', {
+    enabled: true, numberingStart: 'h2', preset: 'decimal-hierarchical', maxDepth: 6,
+    levels: getPresetLevels('decimal-hierarchical'),
+  }, { mode: 'source', policy: 'adopt' })
+  document.body.innerHTML = '<div id="write"><h1>Document</h1><h2>1. Topic</h2></div>'
+  const original = document.body.innerHTML
+  const view = new SourceHeadingView()
+  const frame = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+  try {
+    view.sync(true, () => plan)
+    await frame()
+    const node = document.querySelector('[data-inkchapter-hidden-heading-prefix]')
+    expect(node?.textContent).toBe('1. ')
+    expect(document.body.hasAttribute('data-inkchapter-hide-heading-prefixes')).toBe(true)
+    view.sync(false, () => plan)
+    expect(document.body.hasAttribute('data-inkchapter-hide-heading-prefixes')).toBe(false)
+    view.sync(true, () => plan)
+    await frame()
+    expect(document.querySelector('[data-inkchapter-hidden-heading-prefix]')).toBe(node)
+    expect(document.body.hasAttribute('data-inkchapter-hide-heading-prefixes')).toBe(true)
+  } finally { view.clear() }
+  expect(document.body.innerHTML).toBe(original)
+  expect(document.body.hasAttribute('data-inkchapter-hide-heading-prefixes')).toBe(false)
 })
