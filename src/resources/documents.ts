@@ -10,7 +10,7 @@ import { address, documentKey, identify } from './libraries'
 import type { DocumentRow, Libraries, Library, LibraryData, WorkingCopy } from './libraries'
 import { LocalStore, readRegular } from './local-store'
 import { fileKey } from '../infrastructure/document-file-watch'
-import { cancelled, checkPath, checkSize } from './model'
+import { cancelled, checkPath, checkSize, compareVersions } from './model'
 import type { Version } from './model'
 import type { GitHubStore } from './github-store'
 
@@ -215,6 +215,10 @@ export class Documents {
     const source = this.libraries.get(row.library)
     const dest = documentPath(target.file)
     if (documentKey(source,row.path) === documentKey(target.lib,dest)) throw Error('INVALID_REQUEST')
+    const checkDestination = () => {
+      if (this.index.read().data.work.some(w => w.library === target.lib.id && w.path === dest)) throw Error('LOCAL_CONFLICT')
+    }
+    checkDestination()
     return this.index.transaction(copyOnly?'复制':'移动',documentKey(source,row.path),signal,async done => {
       const { store } = await this.current(row,signal)
       const bytes = await store.read(row.path,row.version)
@@ -232,14 +236,18 @@ export class Documents {
         const fresh = await this.current(row,signal)
         const targetNow = await this.libraries.remote(target.lib,signal)
         if ((await targetNow.stat(dest))?.version !== saved.version) throw Error('REMOTE_CONFLICT')
+        checkDestination()
         await fresh.store.remove(row.path,row.version)
         await done('源文档已删除')
         await this.markRemoved(row,source)
         await this.index.change(({ data,resources }) => {
           const work = data.work.find(w => w.library === source.id && w.path === row.path)
+          if (data.work.some(w => w.library === target.lib.id && w.path === dest)) throw Error('LOCAL_CONFLICT')
           if (work) { work.library = target.lib.id; work.path = dest }
           const item = resources.find(r => r.id === row.id)
-          if (item) item.state = work ? 'clean' : 'untracked'
+          if (item) item.state = work
+            ? compareVersions(work,readRegular(this.location(work))?.version.sha,{ blob:saved.version })
+            : 'untracked'
         })
       }
       return next

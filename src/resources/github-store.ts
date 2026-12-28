@@ -1,4 +1,4 @@
-import { gitBlob, permanentLink } from '../image-management/github-resources'
+import { gitBlob, locateRepositoryImage, permanentLink } from '../image-management/github-resources'
 import type { GitHubResources, Repository, RemoteItem } from '../image-management/github-resources'
 import { checkPath, checkSize } from './model'
 import type { ResourceStore, Revision } from './model'
@@ -22,6 +22,14 @@ export class GitHubStore implements ResourceStore {
   get scope() { return String(this.repo.id) }
   private target(file:string) { return join(this.repo.profile.remoteDirectory,checkPath(file)) }
   link(file:string) { return permanentLink(this.repo,this.target(file)) }
+  /** Resolve only this approved repository, root and current branch/commit. Never request the supplied URL. */
+  imagePath(url:string) {
+    let file:string
+    try { file = locateRepositoryImage(url,[this.repo]).file } catch { return }
+    if (!/\.(png|jpe?g|gif|webp|bmp)$/i.test(file)) return
+    const root = this.repo.profile.remoteDirectory
+    return checkPath(root ? file.slice(root.length+1) : file)
+  }
   async list(directory:string) {
     const root = this.repo.profile.remoteDirectory
     const view = await this.api.browse(this.repo,join(root,checkPath(directory,true)))

@@ -3,6 +3,8 @@ import * as fs from 'fs'
 import * as path from 'path'
 import * as os from 'os'
 import { gitBlob } from '../image-management/github-resources'
+import type { Repository } from '../image-management/github-resources'
+import { GitHubStore } from './github-store'
 import { asBytes, digest } from '../infrastructure/document-version-io'
 import { Documents, managedStatus, markdown, safeContent, workingFile } from './documents'
 import { Libraries } from './libraries'
@@ -219,4 +221,41 @@ it('recognizes a saved work file after a renderer restart without opening the li
   await libs.detach(lib)
   expect(managedStatus(root,local)).toEqual({library:undefined,path:file,pending:true})
   expect(fs.readFileSync(local,'utf8')).toBe(source+'saved edit')
+})
+
+it('embeds only authorized same-root GitHub images via the pinned store, preserving unrelated URLs and literal code',async () => {
+  const commit = 'c'.repeat(40), image = Buffer.from(pixel,'base64')
+  const api = { browse:vi.fn(async () => ({ folders:[],files:[{ path:'docs/图.png',blob:gitBlob(image),size:image.length }] })),
+    read:vi.fn(async () => ({ bytes:image,blob:gitBlob(image) })) }
+  const repo = { profile:{ owner:'sample',repository:'images',visibility:'public',remoteDirectory:'docs' },
+    branch:'main',commit,private:false } as Repository
+  const store = new GitHubStore(api as never,repo,()=>{})
+  const base = 'https://raw.githubusercontent.com/sample/images/'
+  const url = base+commit+'/docs/%E5%9B%BE.png'
+  expect(store.imagePath(url)).toBe('图.png')
+  expect(store.imagePath(base+'main/docs/%E5%9B%BE.png')).toBe('图.png')
+  for (const other of [base+'main/other/x.png',base+'old/docs/x.png',base+'main/docs/a.md',
+    base+'main/docs/../private/x.png','https://example.org/docs/x.png']) expect(store.imagePath(other)).toBeUndefined()
+  const body = '![one]('+url+')\n![two]('+url+')\n![external](https://example.org/a.png)\n~~~\n![code]('+url+')\n~~~\n'
+  const plan = planAssets(body,path.join(temp(),'x.md'))
+  const result = await deliver(plan,'embedded','x.md',store,signal,()=>{},async()=>{})
+  expect(api.read).toHaveBeenCalledTimes(1)
+  expect(result).toBe(body.replace(url,'data:image/png;base64,'+pixel).replace(url,'data:image/png;base64,'+pixel))
+  expect(plan.source).toBe(body)
+})
+
+it('moves the confirmed remote copy without hiding local edits or reassigning a retained destination',async () => {
+  const { docs,lib,row,values,sync } = await setup()
+  const local = await docs.open(row,signal)
+  fs.appendFileSync(local,'local')
+  const moved = await docs.move(row,{lib,file:'renamed.md'},signal)
+  expect(docs.index.find({id:row.id})[0].state).toBe('local')
+  expect((await sync.inspect(moved,signal)).state).toBe('local')
+  expect(values.get('renamed.md')?.toString()).toBe(source)
+  await docs.remove(moved,signal)
+  const other = await docs.publish({lib,file:'independent.md'},Buffer.from('new'),signal,()=>{})
+  await expect(docs.move(other,{lib,file:'renamed.md'},signal)).rejects.toThrow('LOCAL_CONFLICT')
+  expect(values.get('independent.md')?.toString()).toBe('new')
+  expect(values.has('renamed.md')).toBe(false)
+  expect(fs.readFileSync(local,'utf8')).toBe(source+'local')
 })

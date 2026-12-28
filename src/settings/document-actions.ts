@@ -64,7 +64,7 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
     folder.placeholder = '相对库根目录'
     const box = element('section')
     box.append(element('strong','公开上传 · '+lib.owner+'/'+lib.repository+' · '+lib.branch+'/'+lib.root),
-      element('p','仅使用已保存版本。保留引用或仅上传正文时，本地图片可能不可用。所有上传内容均可公开访问。'),folder,strategy)
+      element('p','仅使用已保存版本。保留引用或仅上传正文时，本地图片可能不可用。内嵌副本包含同库当前分支或当前提交的位图，其他外链仍需联网。所有上传内容均可公开访问。'),folder,strategy)
     for (const { file,plan } of plans) {
       const missing = plan.rows.filter(r => !r.image && r.link.form !== 'url').length
       box.append(element('p',path.basename(file)+' · '+plan.rows.length+' 图 · '+missing+' 项不可用 · '+
@@ -165,7 +165,11 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
       const folder = await host.folder()
       if (folder) await many(rows,leaf,async (item,signal) => { await docs.download(item,signal,folder) })(s)
     }),some || deleted)
-    const synch = button('同步',() => confirm('将 '+rows.length+' 篇工作副本与公开仓库同步。已保存的本地修改会公开提交。双端变化将暂停。',many(rows,leaf,async (item,s) => {
+    const synch = button('同步',() => confirm('确认同步以下公开目标？已保存的本地修改会公开提交，双端变化将暂停。'+
+      rows.map(item => {
+        const target = service.get(item.library)
+        return target.owner+'/'+target.repository+' · '+target.branch+' / '+join(target.root,item.path)
+      }).join('、'),many(rows,leaf,async (item,s) => {
       const status = await sync.sync(item,s)
       if (status === 'conflict' || status === 'remote' || status === 'deleted') throw Error('CONFLICT')
     })),some || deleted || (rows.some(x => !docs.work(x))?'请先打开为工作副本':''))

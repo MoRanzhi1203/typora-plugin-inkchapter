@@ -7,7 +7,7 @@ import { detachedImageToken } from '../image-management/image-reference-rewrite'
 import { decodeInlineImage, imageObjectName, inspect, exceedsInlineLimit } from '../image-management/image-validation'
 import { validateRemoteImageUrl } from '../image-management/image-remote-url'
 import { gitBlob } from '../image-management/github-resources'
-import { cancelled, checkPath, resource } from './model'
+import { cancelled, checkPath, checkSize, resource } from './model'
 import type { Delivery, Relation, Resource } from './model'
 import { readRegular } from './local-store'
 import type { GitHubStore } from './github-store'
@@ -87,10 +87,32 @@ async function copy(store:GitHubStore,file:string,image:Image,guard:()=>void) {
 export async function deliver(plan:AssetPlan,strategy:Delivery,target:string,store:GitHubStore,
   signal:AbortSignal,guard:()=>void,done:Step,publish?:PublicUpload) {
   const patches = [], outputs = new Map<string,string>()
-  for (const { ref,image,local,link } of plan.rows) {
+  const downloaded = new Map<string,Image>()
+  let projected = Buffer.byteLength(plan.source), total = 0
+  for (const row of plan.rows) {
+    const { ref,local,link } = row
     cancelled(signal)
-    if (strategy === 'original' || strategy === 'text' || link.form === 'url' ||
-        (link.form === 'inline' && strategy === 'embedded')) continue
+    if (strategy === 'original' || strategy === 'text' || (link.form === 'inline' && strategy === 'embedded')) continue
+    if (link.form === 'url') {
+      if (strategy !== 'embedded') continue
+      const file = store.imagePath(ref.resolved.decoded)
+      if (!file) continue
+      let asset = downloaded.get(file)
+      if (!asset) {
+        guard()
+        const meta = await store.stat(file)
+        if (!meta) throw Error('ASSET_MISSING')
+        total += meta.size
+        if (total > 32 * 1024 * 1024) throw Error('LIMIT_EXCEEDED')
+        asset = inspect(await store.read(file,meta.version))
+        downloaded.set(file,asset)
+      }
+      row.image = asset
+      link.id = 'image-'+asset.hash
+      link.available = true
+      link.duplicate = outputs.has(asset.hash)
+    }
+    const image = row.image
     if (!image || image.format === 'svg+xml') throw Error('ASSET_MISSING')
     const verify = () => {
       guard()
@@ -119,6 +141,8 @@ export async function deliver(plan:AssetPlan,strategy:Delivery,target:string,sto
     const before = plan.source.slice(start,indirect ? ref.tokenEnd : ref.destinationEnd)
     const after = indirect ? detachedImageToken(plan.source,ref,destination) : destination
     if (start < 0 || !after || (!indirect && before !== ref.rawDestination)) throw Error('STALE_PLAN')
+    projected += Buffer.byteLength(after)-Buffer.byteLength(before)
+    checkSize(projected)
     patches.push({ start,before,after })
   }
   return applySourcePatches(plan.source,patches)

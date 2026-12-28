@@ -89,21 +89,7 @@ export class LibraryCenter {
     for (const field of [this.search,this.state,this.sort]) field.oninput = () => { this.start = 0; this.render() }
     this.sort.onchange = () => {
       if (this.sort.value !== 'modified' || this.offline || !this.library) return
-      const lib = this.library, rows = this.rows
-      this.run(async signal => {
-        const store = await this.service.remote(lib,signal)
-        for (const row of rows) {
-          if (this.rows !== rows || signal.aborted) return
-          if (row.modified || row.state === 'deleted') continue
-          if (store.head !== row.head) throw Error('REMOTE_CONFLICT')
-          const [revision] = await store.history(row.path,1)
-          if (!revision) continue
-          const modified = Date.parse(revision.date)
-          await this.service.rememberDate(row,modified)
-          row.modified = modified
-        }
-        this.render()
-      })
+      this.run(signal => this.loadDates(signal))
     }
     this.selector.onchange = () => this.choose(this.selector.value)
     footer.append(this.count,button('清空选择',() => { this.selection.clear(); this.render() }),
@@ -139,6 +125,7 @@ export class LibraryCenter {
     this.library = libs.find(lib => lib.id === id)
     this.search.value = ''
     this.state.value = ''
+    this.sort.value = 'name'
     this.selector.replaceChildren()
     for (const lib of libs) {
       const option = element('option',lib.name+' · '+lib.owner+'/'+lib.repository)
@@ -196,6 +183,23 @@ export class LibraryCenter {
     box.append(button('返回',() => this.detail.replaceChildren()))
     this.detail.replaceChildren(box)
   }
+  private async loadDates(signal:AbortSignal) {
+    const lib = this.library, rows = this.rows
+    if (!lib || this.offline || this.sort.value !== 'modified' ||
+        !rows.some(row => !row.modified && row.state !== 'deleted')) return
+    const store = await this.service.remote(lib,signal)
+    for (const row of rows) {
+      if (this.rows !== rows || signal.aborted || this.sort.value !== 'modified') return
+      if (row.modified || row.state === 'deleted') continue
+      if (store.head !== row.head) throw Error('REMOTE_CONFLICT')
+      const [revision] = await store.history(row.path,1)
+      if (!revision) continue
+      const modified = Date.parse(revision.date)
+      await this.service.rememberDate(row,modified)
+      row.modified = modified
+    }
+    this.render()
+  }
   async load(folder:string,signal:AbortSignal,offline = false) {
     const lib = this.library
     if (!lib) throw Error('NOT_CONNECTED')
@@ -215,6 +219,7 @@ export class LibraryCenter {
     this.start = 0
     this.notice.textContent = offline ? '离线快照，写入前需重新核验。' : '已刷新 · '+new Date().toLocaleTimeString()
     this.render()
+    await this.loadDates(signal)
   }
   render() {
     const lib = this.library
