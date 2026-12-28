@@ -176,7 +176,7 @@ docs/diagnostics/DOCUMENT-DIAGNOSTICS-VNEXT-GAP-LEDGER.md §1）。
 |UI-13|M03|A|Dialog|`heading-numbering/caption-dialog.ts`|题注命名|普通|独立输入|取消/确定|统一|IME|B|—|组合输入仅自动测试，缺题注实机|未单测|未覆盖|
 |UI-14|M03|A|Menu|`heading-numbering/caption-context-menu.ts`|题注右键|普通|坐标越界风险|点击/点外|统一|窄窗|B|H/menu|代码题注菜单已见，缺窄窗键盘|未单测|PARTIAL|
 |UI-15|M03|A|Inline Feedback|`heading-numbering/formula-numbering-adapter.ts`|公式编号|普通|公式旁|渲染/卸载|保留|导出|B|U/layout、F|两式号、四格式保留|浅125、深150|PASS|
-|UI-16|M04|A|Menu|`heading-numbering/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|统一|侧栏|S/menu-before|S/menu-current、menu-dark-narrow.png|↓/End/Enter、Esc、严格/宽松、开关、收展 7→3，切回保持 3，展开 7，开菜单卸载；缩窗另有 ResizeObserver 告警|浅/深125|PASS|
+|UI-16|M04|A|Menu|`infrastructure/outline-toolbar-controller.ts`|大纲工具|普通|侧栏工具|菜单关闭/卸载|统一|侧栏|S/menu-before|S/menu-current、menu-dark-narrow.png|↓/End/Enter、Esc、严格/宽松、开关、收展 7→3，切回保持 3，展开 7，开菜单卸载；缩窗另有 ResizeObserver 告警|浅/深125|PASS|
 |UI-17|M04|A|Tooltip|`document-utilities/document-utility-overlay-host.ts`|导航悬停|普通|title|离开/卸载|统一|滚动|B|—|历史提示检查，缺导航专项|未单测|未覆盖|
 |UI-18|M04|宿主B|Menu|`document-utilities/document-view-context-menu.ts`|视图菜单注入|普通|宿主项|挂载/释放|保留|原项|B|—|右键未捕获原生扩展项，未逐项|未单测|未覆盖|
 |UI-19|M04|宿主B|Inline Feedback|`navigation/toc-numbering-controller.ts`|正文目录|普通|编号投影|刷新/卸载|保留|复制|B|S/menu-current、headings-checkpoint|三处 6/6，切稿、折叠、复制、关闭/恢复与卸载；完整包八个门禁计数 0，分包核对 DOM|浅125|PASS|
