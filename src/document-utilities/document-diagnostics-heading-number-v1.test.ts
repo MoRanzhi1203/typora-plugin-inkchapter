@@ -121,7 +121,7 @@ describe('R09 — heading number diagnostics producer', () => {
     expect(result).toEqual([])
   })
 
-  it('keeps manual prefixes when numbering is off and offers the clear target', () => {
+  it('does not diagnose a prefix based on its origin when maintenance is off', () => {
     const markdown = ['# 文档', '', '## 2.5 研究背景', ''].join('\n')
     const headings = [
       { level: 1, text: '文档', stableIdentity: 'H:0' },
@@ -130,14 +130,9 @@ describe('R09 — heading number diagnostics producer', () => {
     const result = computeHeadingNumberDiagnosticFacts({
       markdown,
       headings,
-      // maxDepth 1 ⇒ the H2 has no theoretical number, so the manual prefix is
-      // reported by the manual-prefix rule instead of a mismatch.
       facts: facts({ enabled: false, storageMode: 'render', settings: settings({ maxDepth: 1 }) }),
     })
-    const manual = result.find(f => f.code === 'HEADING_MANUAL_NUMBER_PREFIX')
-    expect(manual?.severity).toBe('warning')
-    // The explicit 「清除编号」 action removes exactly the confirmed prefix.
-    expect(manual?.afterLine).toBe('## 研究背景')
+    expect(result.some(f => f.code === 'HEADING_MANUAL_NUMBER_PREFIX')).toBe(false)
   })
 
   it('reports ownership conflicts from the ledger', () => {

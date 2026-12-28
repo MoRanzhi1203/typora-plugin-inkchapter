@@ -256,18 +256,9 @@ describe('R09 — heading number repairs', () => {
       headingAutoNumbering: { enabled: false, h1NumberingEnabled: false },
       headingNumberPersistence: { ...PERSISTENCE, enabled: false, storageMode: 'render', policy: 'adaptive' },
     })).diagnostics
-    const target = items.find(d => d.code === 'HEADING_MANUAL_NUMBER_PREFIX')!
-    expect(target.metadata?.['numberingBefore']).toBe('## 2. 新插入章节')
-    expect(target.metadata?.['numberingAfter']).toBe('## 新插入章节')
-
+    expect(items.some(d => d.code === 'HEADING_MANUAL_NUMBER_PREFIX')).toBe(false)
+    // Retain the historical identifier for callers holding an older diagnostic.
     expect(describeFixCapability('HEADING_MANUAL_NUMBER_PREFIX').label).toBe('清除编号')
-    const plan = planDiagnosticFixV2(target, ctxFor(items, markdown))
-    expect(plan.ok).toBe(true)
-    const next = applyPatchesToMarkdown(markdown, plan.patches)
-    expect(next).toContain('## 新插入章节')
-    expect(next).not.toContain('2. 新插入章节')
-    expect(next).toContain('## 系统设计')
-    expect(next.startsWith('# 文档')).toBe(true)
   })
 
   it('never deletes semantic body numbers (3D / 5G / 2026 / Python 3.12)', () => {

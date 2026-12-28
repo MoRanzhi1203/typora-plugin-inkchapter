@@ -60,13 +60,13 @@ describe('R08 — numbering conflict detection', () => {
     expect(result.issues).toEqual([])
   })
 
-  it('reports HEADING_MANUAL_NUMBER_PREFIX when numbering is off', () => {
+  it('does not report a correct prefix while automatic maintenance is off', () => {
     const result = report(
-      ['# 文档', '## 1 研究背景'].join('\n'),
+      ['# 文档', '## 1. 研究背景'].join('\n'),
       {},
       { numberingEnabled: false, storageMode: 'render', policy: 'detect-only' },
     )
-    expect(result.issues.map(i => i.code)).toContain(NUMBERING_CONFLICT_CODES.manualNumberPrefix)
+    expect(result.issues).toEqual([])
   })
 
   it('reports HEADING_NUMBER_MISSING in source mode', () => {

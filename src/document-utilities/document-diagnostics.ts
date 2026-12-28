@@ -96,7 +96,7 @@ import {
 } from './document-diagnostics-vnext-authority'
 // Heading Auto-Number Conflict Diagnostics V1 §7/§8 — the ONE manual-number
 // prefix parser authority (confirmed / ambiguous / none).
-import { resolveHeadingManualNumberPrefix, stripHeadingManualNumberPrefix } from './document-diagnostics-heading-manual-number-prefix-v1'
+import { resolveHeadingManualNumberPrefix } from './document-diagnostics-heading-manual-number-prefix-v1'
 // Internal Blank-Line Policy V1 §1/§3/§7 — the ONE threshold + block-gap
 // authority for `EXCESSIVE_INTERNAL_BLANK_LINES` (source-only, never DOM).
 import {
@@ -2873,13 +2873,11 @@ export function computeDocumentDiagnostics(
       // Target Group). §19 — the identity is document + code + heading stable
       // identity (never the auto number / style / value), so a renumber or a
       // numbering-style switch can never move the diagnosticId.
-      const conflictedHeadingFacts = new Set<DiagnosticHeadingFact>()
       if (input.headingAutoNumbering?.enabled === true && !headingNumberAuthorityActive) {
         for (const heading of input.headings) {
           if (heading.autoNumberingEffective !== true) continue
           const prefix = resolveHeadingManualNumberPrefix(heading.text)
           if (prefix.status !== 'confirmed') continue
-          conflictedHeadingFacts.add(heading)
           const identity = normalizeIdentity(heading.stableIdentity)
           const lineAttr = heading.element?.getAttribute?.('data-line')
           const lineNo = lineAttr != null && lineAttr !== '' ? Number.parseInt(lineAttr, 10) : null
@@ -2918,66 +2916,6 @@ export function computeDocumentDiagnostics(
         }
       }
 
-      // ── VNext §24 — HEADING manual number prefix ──────────────────────────
-      // Only while heading auto-numbering is ON (otherwise a literal `1.` is
-      // plain text — MANUAL_NUMBER_PREFIX_FALSE_POSITIVE_COUNT=0).
-      // V1 §14/§43 — a heading that already raises the STRONGER
-      // HEADING_AUTO_NUMBER_CONFLICT must NOT also raise this generic warning:
-      // the two rules share ONE root cause, so the warning is suppressed for
-      // exactly those headings (never for the whole document).
-      if (input.numberingEnabled?.heading === true && !headingNumberAuthorityActive) {
-        for (const heading of input.headings) {
-          if (conflictedHeadingFacts.has(heading)) continue
-          const match = detectManualNumberPrefix(heading.text)
-          if (!match) continue
-          const identity = normalizeIdentity(heading.stableIdentity)
-          const lineAttr = heading.element?.getAttribute?.('data-line')
-          const lineNo = lineAttr != null && lineAttr !== '' ? Number.parseInt(lineAttr, 10) : null
-          const hasLine = lineNo != null && Number.isInteger(lineNo)
-          const location: DiagnosticLocation = identity !== ''
-            ? { kind: 'canonical-node', nodeKind: 'heading', stableIdentity: identity }
-            : hasLine
-              ? { kind: 'source-range', startLine: lineNo as number, startColumn: 0, rawText: heading.text }
-              : { kind: 'document-start' }
-          push(
-            makeDiagnostic(input, 'heading', HEADING_MANUAL_NUMBER_PREFIX_CODE,
-              `标题文字包含手工编号「${match.matched}」`, {
-              detail: '当前已开启标题自动编号，标题文字中的手工编号会与自动编号同时出现，建议删除手工编号。',
-              kind: 'heading',
-              stableIdentity: identity || undefined,
-              element: heading.element,
-              targetIdentity: `manual-number:${identity !== '' ? identity : hasLine ? `line:${lineNo}` : 'heading'}`,
-              metadata: {
-                ruleId: 'HEADING-MANUAL-NUMBER-PREFIX',
-                reason: 'MANUAL_NUMBER_PREFIX',
-                family: match.family,
-                matched: match.matched,
-                // The line fixer needs the EXACT current source line and the
-                // number-REMOVED line; both come from the same snapshot.
-                ...(hasLine
-                  ? {
-                      numberingLine: (lineNo as number) + 1,
-                      numberingBefore: input.markdown.split(/\r\n?|\n/)[lineNo as number] ?? '',
-                      numberingAfter: stripHeadingManualNumberPrefix(
-                        input.markdown.split(/\r\n?|\n/)[lineNo as number] ?? '',
-                      ),
-                    }
-                  : {}),
-              },
-              locator: heading.element
-                ? { kind: 'heading', targetElement: heading.element }
-                : { kind: 'document', targetElement: null, action: 'GO_TOP' },
-              location,
-            }),
-          )
-        }
-      }
-
-      // ── R09 — emit the unified heading-number diagnostics ────────────────
-      // ONE issue per heading (the producer already applied §4.4 priority).
-      // Line + identity + fix target come from the SAME R08 plan that produced
-      // the source, so a click locates the heading and a repair rewrites exactly
-      // this line.
       if (headingNumberFacts != null && headingNumberFacts.length > 0) {
         for (const fact of headingNumberFacts) {
           // R37/R38 — the producer already resolved the REAL heading by source

@@ -226,16 +226,6 @@ export function checkNumberingConflicts(
       }
     }
 
-    if (detected && (label === '' || !options.numberingEnabled)) {
-      add(
-        NUMBERING_CONFLICT_CODES.manualNumberPrefix,
-        'warning',
-        heading,
-        `标题包含手工编号“${detected.numberText}”，墨章未接管`,
-        'preserve',
-      )
-    }
-
     if (detected && writable) {
       // R226 — local counters (`第一节`) are scoped by their parent; the same
       // value in a different chapter is NOT a duplicate/order anomaly.

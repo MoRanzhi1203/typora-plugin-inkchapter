@@ -103,7 +103,9 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   const { markdown, headings, facts } = input
   if (!facts?.settings) return []
 
-  const plan = planHeadingNumberPersistence(markdown, facts.settings, {
+  // Detection evaluates the selected numbering rules even when writes are paused.
+  const diagnosticSettings = { ...facts.settings, enabled: true }
+  const plan = planHeadingNumberPersistence(markdown, diagnosticSettings, {
     mode: facts.storageMode,
     policy: facts.policy,
     ownership: facts.ownership,
@@ -126,7 +128,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   // when there is at least one issue — a clean document (the common case) pays
   // for ONE plan, never two, on every diagnostics recompute.
   const adoptPlan = report.issues.length > 0
-    ? planHeadingNumberPersistence(markdown, facts.settings, {
+    ? planHeadingNumberPersistence(markdown, diagnosticSettings, {
         mode: 'source',
         policy: 'adopt',
         ownership: facts.ownership,

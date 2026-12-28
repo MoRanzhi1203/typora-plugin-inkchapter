@@ -302,7 +302,7 @@ describe('V1 §1/§2/§13 — the conflict producer', () => {
     expect(hits[0].metadata?.manualPrefixKind).toBe('chinese')
   })
 
-  it('§14 — the generic manual-prefix warning is suppressed on the SAME heading only', () => {
+  it('does not add standalone prefix warnings beside an actual numbering conflict', () => {
     const diags = computeDocumentDiagnostics(inputOf([
       { level: 2, text: '1.1 研究背景', effective: true, identity: 'CONFLICT' },
       { level: 2, text: '2.2 方法', effective: false, identity: 'WARN_ONLY' },
@@ -311,8 +311,7 @@ describe('V1 §1/§2/§13 — the conflict producer', () => {
     const warnings = diags.filter(d => d.code === HEADING_MANUAL_NUMBER_PREFIX_CODE)
     expect(conflicts).toHaveLength(1)
     expect(conflicts[0].stableIdentity).toBe('CONFLICT')
-    expect(warnings).toHaveLength(1)
-    expect(warnings[0].stableIdentity).toBe('WARN_ONLY')
+    expect(warnings).toHaveLength(0)
   })
 
   it('§19 — the identity never contains the generated number or the style', () => {

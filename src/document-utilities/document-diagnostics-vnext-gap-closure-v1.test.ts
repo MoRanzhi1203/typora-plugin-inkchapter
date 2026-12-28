@@ -280,14 +280,12 @@ describe('VNext §24 — manual number prefix detection', () => {
     expect(detectManualNumberPrefix('1.5 倍增长')?.matched).toBe('1.5')
   })
 
-  it('only runs while heading auto-numbering is ON', () => {
+  it('does not issue a standalone heading prefix warning under either switch state', () => {
     const md = '# 1. 概述\n'
     const headings = [{ level: 1, text: '1. 概述', line: 0 }]
     expect(codesOf(md, headings)).not.toContain(HEADING_MANUAL_NUMBER_PREFIX_CODE)
     const hits = diagOf(HEADING_MANUAL_NUMBER_PREFIX_CODE, md, headings, { numberingEnabled: { heading: true } })
-    expect(hits).toHaveLength(1)
-    expect(hits[0].severity).toBe('warning')
-    expect(hits[0].metadata?.scope).toBe('heading')
+    expect(hits).toHaveLength(0)
   })
 
   it('emits nothing for a clean heading while numbering is ON', () => {
