@@ -1,5 +1,7 @@
 # HNS 标题编号统一状态验收台账
 
+专项状态为 `READY_FOR_USER_REVIEW`，已保留真实 Typora 预览窗口，等待人工确认。
+
 ## 冻结语义
 
 模块启用决定服务、命令和装饰能否运行。停用时取消未提交任务，解除装饰和保护，保留配置及原文。
@@ -26,8 +28,8 @@ R0–R1 历史冻结点 `0a614bc1b334`。HNS 基于已在本地与 origin 核对
 |4 诊断和菜单|PASS|已停止发布「手工编号」，保留旧标识供兼容。四种折叠状态、已应用配置同步、12 个诊断样本各四种模式的实机验证均通过。|
 |5 生命周期与持久化|PASS|组合包两个模块各通过 20 轮实机启停，两开关连续 100 次切换。真实宿主已验证文档切换、多个窗口隔离、标题结构变化、中文候选与恢复事务隔离、原生撤销重做和 Ctrl+S。|
 |6 四格式和全量门禁|PASS|四格式宿主验收、Agent 构建、生产包、全量自动化和现有编号预算通过。400 标题的实测存在不同方向的耗时变化，见下方记录。|
-|7 工程和冻结|IN_PROGRESS|功能文档、候选构建身份、历史隐私和恢复提交已记录。准备同步专项分支。|
-|8 安装与预览|TODO|门禁通过后备份和全局部署，保留一个预览窗口|
+|7 工程和冻结|PASS|功能文档和构建校验已完成，历史隐私检查无命中，专项分支已推送。候选代码在 `4c4eb00` 冻结，后续更新限验收台账。|
+|8 安装与预览|READY_FOR_USER_REVIEW|全局程序已备份并安装，经真实 Typora 1.6.7 核验全局加载与候选一致。保留一个本轮预览窗口，原有未保存窗口不动。|
 
 ## 根因与实现索引
 
@@ -75,5 +77,7 @@ R0–R1 历史冻结点 `0a614bc1b334`。HNS 基于已在本地与 origin 核对
 |`artifacts/hns/focus-perf-old-repeat.log`、`artifacts/hns/focus-perf-new-repeat.log`|400 标题真实宿主串行对照。旧版→候选的进程启动到插件回执 4,245→4,210 ms，标题就绪 2,018→2,081 ms，隐藏和显示中位数 326→327 ms、285→338 ms，标题编辑 14→11 ms，大纲更新 468→536 ms，Ctrl+S 落盘 753→773 ms，切回文档 837→965 ms。单对样本为观测值，没有把差异解释为稳定的百分比。|
 |`artifacts/hns/focus-modules-old-timed.log`、`artifacts/hns/focus-modules-new-timed.log`|组合包在相同探针中的两个模块各 20 轮操作耗时约 7.31→7.07 秒。包含等候宿主渲染稳定的时间。|
 |`artifacts/hns/resume-focus-outline-host.log`|最终完整包实机通过配置继承、原生折叠、增删及调整标题级别、源码模式和两窗口独立状态。|
+|`artifacts/hns/resume-focus-history.log`|最终候选历史审计。761 个提交由 Gitleaks 8.30.1 扫描，历史隐私检查 8,812 个对象，均无命中。|
+|`artifacts/hns/hns-global-deploy.log`、`artifacts/hns/hns-global-preview.log`|通过全局运行回执定位已安装的墨章子目录，只替换三个程序资源。核对备份和写入摘要，保留原全局配置与清单。真正运行的 Typora 只初始化墨章一次，加载摘要和候选相同。|
 
-不会将本机路径或原始运行证据纳入 Git。阶段状态仍为 `IN_PROGRESS`，尚未执行全局部署。
+最终安装包 `plugin.zip` 的 SHA-256 为 `712528addc83ca5f9c5e41b685f18a55f7ce2ee23518fe8aa11200abd1e35f99`。本机回滚目录为 `artifacts/deploy-backup-2026-12-28T20-13-07-241Z`。该目录名由安装脚本按 UTC 生成，不包含全局设置或用户文稿。真实 Typora 中保留的演示文档为 `InkChapter-HNS-Preview.md`。专项分支为 `fix/hns-heading-numbering-state`。未合并主分支，未发布正式版本。
