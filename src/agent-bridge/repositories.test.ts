@@ -93,8 +93,17 @@ function setup(permission:Permission='repositoryRead',destination:'private'|'pub
     if (first.error) return first.error
     const { taskId } = first.data
     const status = () => c.call('get_task_status',{ taskId }).data
-    await vi.waitFor(() => expect(['RUNNING','CANCELLING']).not.toContain(status().status),{ interval:5,timeout:state.blockIndex ? 3500 : 1000 })
-    const receipt = status()
+    // ResourceTasks publishes progress and completion via Sessions.update. Polling
+    // every 5 ms repeats synchronous scope checks while index I/O is still pending.
+    // Read first for synchronous completion, then subscribe in the same turn.
+    let receipt = status()
+    while (['RUNNING','CANCELLING','PREPARING'].includes(receipt.status)) {
+      await c.nextUpdate()
+      receipt = status()
+    }
+    expect(['RUNNING','CANCELLING','PREPARING']).not.toContain(receipt.status)
+    expect(receipt.taskId).toBe(taskId)
+    expect(c.call('get_task_status',{taskId}).data).toEqual(receipt)
     expect(JSON.stringify(receipt)).not.toMatch(/hidden-|private-path/)
     expect(c.call(tool,args).data.taskId).toBe(taskId)
     return receipt

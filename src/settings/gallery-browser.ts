@@ -4,6 +4,7 @@ import type { GalleryContext, GalleryItem } from '../image-management/gallery-tr
 import type { Repository } from '../image-management/github-resources'
 import { readLocal } from '../image-management/image-inline'
 import { pickImageFileNative } from '../image-management/image-file-picker'
+import { libraryReadMessage } from '../image-management/local-library'
 
 export type GalleryAction = '复制引用' | '复制图片' | '插入文末' | '打开所在目录'
 export interface GalleryHost extends GalleryContext {
@@ -35,7 +36,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
   report.setAttribute('aria-live','polite')
   let cloud = false, parts: string[] = [], page = 0, busy = false, closed = false
   let scope = new AbortController(), batch: AbortController | undefined
-  let rows: GalleryItem[] = [], folders: string[] = []
+  let rows: GalleryItem[] = [], folders: string[] = [], listed = false
   const selected = new Set<GalleryItem>(), states = new Map<GalleryItem,string>(), previews = new Set<string>()
   const current = () => !closed && root.isConnected && ctx.current()
   const release = () => { for (const url of previews) URL.revokeObjectURL(url); previews.clear() }
@@ -72,7 +73,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
   async function load() {
     scope.abort(); scope = new AbortController()
     const { signal } = scope
-    page = 0; rows = []; folders = []; selected.clear(); states.clear(); errors.replaceChildren()
+    page = 0; rows = []; folders = []; listed = false; selected.clear(); states.clear(); errors.replaceChildren()
     local.setAttribute('aria-pressed', String(!cloud)); remote.setAttribute('aria-pressed', String(cloud))
     picker.hidden = !cloud || !repos.length; back.disabled = !parts.length
     const repo = source()
@@ -82,9 +83,9 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     try {
       const data = await galleryDirectory(ctx, repo, parts.slice(), signal)
       if (signal.aborted || !current()) return
-      rows = data.files; folders = data.folders; draw()
+      rows = data.files; folders = data.folders; listed = true; draw()
       report.textContent = rows.length || folders.length ? '' : '当前目录为空。'
-    } catch (e) { if (!signal.aborted && current()) report.textContent = transferMessage(e) }
+    } catch (e) { if (!signal.aborted && current()) report.textContent = libraryReadMessage(e) ?? transferMessage(e) }
   }
   function draw() {
     release(); grid.replaceChildren()
@@ -92,7 +93,8 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     const total = Math.max(1, Math.ceil(entries.length / 24))
     page = Math.max(0, Math.min(total-1, page))
     previous.disabled = !page; next.disabled = page+1 >= total
-    count.textContent = !entries.length && (rows.length || folders.length) ? '当前目录无匹配结果' : found.length + ' 张 · ' + (page+1) + '/' + total
+    count.textContent = !listed ? '' : !entries.length && (rows.length || folders.length)
+      ? '当前目录无匹配结果' : found.length + ' 张 · ' + (page+1) + '/' + total
     for (const item of entries.slice(page*24, page*24+24)) {
       if (typeof item === 'string') {
         button(grid,'目录 · ' + item, () => { parts.push(item); search.value = ''; void load() })
@@ -111,7 +113,8 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
         }).catch(e => { if (current() && thumb.isConnected) { thumb.disabled = false; report.textContent = transferMessage(e) } })
       })
       const name = el('span',row,item.name); name.title = item.address
-      el('small',row,states.get(item) ?? '未检查')
+      const metadata = el('small',row,states.get(item) ?? '未检查')
+      metadata.title = item.size + ' 字节'
     }
     actions()
   }
@@ -119,7 +122,7 @@ export function openGallery(root: HTMLElement, ctx: GalleryHost) {
     tools.replaceChildren()
     const chosen = matches().filter(row => selected.has(row)), repo = source()
     el('small',tools,'已选 ' + chosen.length + ' 张')
-    if (!cloud) button(tools,'导入图片', () => void run(async () => {
+    if (!cloud && listed) button(tools,'导入图片', () => void run(async () => {
       const file = await pickImageFileNative({ description: '导入本地集中图库' })
       if (!file || !current()) return '已取消导入'
       const item = { name: '', size: 0, address: file, read: () => readLocal(file) }

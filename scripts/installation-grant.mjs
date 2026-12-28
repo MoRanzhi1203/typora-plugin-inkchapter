@@ -162,6 +162,7 @@ const guarded = ['scripts/installation-grant.mjs','scripts/installation-journal.
   'scripts/qa-trust.mjs','scripts/setup-qa.mjs','scripts/installer-desktop.mjs','scripts/build-agent.mjs','scripts/build-modules.mjs',
   'scripts/extension.mjs','scripts/rule-packages.mjs','scripts/test-scope.mjs','scripts/architecture','scripts/docs',
   'tools/inkchapter-broker','tools/inkchapter-review','tools/inkchapter-mcp/setup.mjs',
+  'tools/inkchapter-mcp/direct-batch.mjs','tools/inkchapter-mcp/direct-batch-review.mjs',
   'package.json','build.js','src/infrastructure/windows-user-protection.ts',
   ...['client-trust','instance-proof','task-grant','authority','access-presets','session','local-target'].map(file=>'src/agent-bridge/'+file+'.ts')]
 const git = (...args) => execFileSync('git',['--no-replace-objects',...args],{cwd:root,encoding:'utf8',windowsHide:true,

@@ -5,7 +5,7 @@ import { resolveImageResource } from '../image-management/content-block-image-re
 import { inlineImageMarkdown } from '../image-management/image-reference-rewrite'
 import { boundedImageReferences } from '../image-management/image-asset-model'
 import type { MarkdownImageReference } from '../image-management/image-asset-model'
-import { decodeInlineImage, decodedDimensions, inspect, single, validateImageData } from '../image-management/image-validation'
+import { decodeInlineImage, decodedDimensions, imageObjectName, inspect, single, validateImageData } from '../image-management/image-validation'
 import type { LocalLibrary } from '../image-management/local-library'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
@@ -42,13 +42,14 @@ function references(lease: SourceLease) {
   if (!refs) throw new Refusal('LIMIT_EXCEEDED')
   return refs
 }
-export function inspectReferences(lease: SourceLease) {
+export function inspectReferences(lease: SourceLease,check?:(file:string)=>void) {
   const seen = new Set<string>()
   return references(lease).map(r => {
     const { kind, fsPath, decoded } = r.resolved
     let status = 'unsupported', bytes: number | undefined
     try {
       if (fsPath) {
+        check?.(fsPath)
         const stat = checkedLocal(fsPath, false, path.dirname(lease.key))
         if (stat.size <= BigInt(Number.MAX_SAFE_INTEGER)) bytes = Number(stat.size)
         status = stat.size > single ? 'oversize' : 'present'
@@ -65,14 +66,16 @@ export function imageAt(lease: SourceLease, r: MarkdownImageReference) {
   if (!fsPath) throw new Refusal('TARGET_UNSAFE')
   return inspect(readVerified(fsPath, single, path.dirname(lease.key)))
 }
-export async function validateReference(lease: SourceLease, index: number, line: number, signal: AbortSignal) {
+export async function validateReference(lease: SourceLease, index: number, line: number, signal: AbortSignal,check?:(file:string)=>void) {
   if (signal.aborted) throw new Refusal('CANCELLED')
   const ref = references(lease)[index]
   if (!ref || ref.startLine !== line) throw new Refusal('STALE_PLAN')
   try {
+    if (ref.resolved.fsPath) check?.(ref.resolved.fsPath)
     const image = imageAt(lease,ref)
     const size = await decodedDimensions('data:image/' + image.format + ';base64,' + image.bytes.toString('base64'),signal)
     if (signal.aborted) throw new Refusal('CANCELLED')
+    if (ref.resolved.fsPath) check?.(ref.resolved.fsPath)
     if (ref.resolved.fsPath && imageAt(lease,ref).hash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
     return { ...size, bytes: image.bytes.length, format: image.format, sha256: image.hash }
   } catch (error) {
@@ -81,7 +84,9 @@ export async function validateReference(lease: SourceLease, index: number, line:
   }
 }
 const titles = { save:'保存图片副本', embed: '内嵌图片', extract: '提取图片', relative: '改为相对路径', absolute: '改为绝对路径', migrate: '复制并迁移引用' }
-function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles, scoped:boolean): TaskPlan {
+function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageReference[], action: keyof typeof titles,
+  scoped:boolean, check?:(file:string)=>void): TaskPlan {
+  if (check && !scoped) throw new Refusal('PERMISSION_DENIED')
   const save = action === 'save'
   if (save && !scoped) throw new Refusal('PERMISSION_DENIED')
   const copy = save || action === 'extract' || action === 'migrate'
@@ -97,7 +102,9 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       if ((total += prior.size) > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
       return prior
     }
+    if (r.resolved.fsPath) check?.(r.resolved.fsPath)
     const image = imageAt(lease, r)
+    if (copy) check?.(path.join(folder,imageObjectName(image)))
     total += image.bytes.length
     if (total > 32 * 1024 * 1024) throw new Refusal('LIMIT_EXCEEDED')
     const source = {ref:r,hash:image.hash,size:image.bytes.length}
@@ -107,8 +114,14 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
   const copied = new Map<string,string>()
   const verify = () => {
     if (copy && (!folder || identity(folder, true) !== stamp)) throw new Refusal('TARGET_UNSAFE')
-    for (const {ref,hash} of sources.values()) if (ref.resolved.fsPath && imageAt(lease,ref).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
-    for (const [file,hash] of copied) if (inspect(readVerified(file,single,folder)).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
+    for (const {ref,hash} of sources.values()) {
+      if (ref.resolved.fsPath) check?.(ref.resolved.fsPath)
+      if (ref.resolved.fsPath && imageAt(lease,ref).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
+    }
+    for (const [file,hash] of copied) {
+      check?.(file)
+      if (inspect(readVerified(file,single,folder)).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
+    }
   }
   return {
     preview: () => ({ title: titles[action], folder: copy && !scoped, canRun: !copy || !!folder, lines: [
@@ -134,6 +147,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       const result = await convert({ markdown: lease.markdown, file: lease.key, action, targets: refs.map(r => r.referenceId),
         current, directory: folder, progress: ctx.progress, validate: validateImageData,
         ...(scoped && { readImage:(file:string)=>{
+          check?.(file)
           const image = inspect(readVerified(file,single,path.dirname(lease.key)))
           const source = sources.get(file)
           if (source && source.hash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
@@ -143,6 +157,7 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
       })
       await result.verifyAssets(); verify(); ctx.check()
       for (const file of result.files) {
+        check?.(file)
         const image = inspect(readVerified(file, single, folder))
         if (!images.some(i => i.hash === image.hash)) throw new Refusal('RESOURCE_CHANGED')
         copied.set(file,image.hash)
@@ -157,6 +172,29 @@ function conversion(ports: AssetPorts, lease: SourceLease, refs: MarkdownImageRe
     },
   }
 }
+/** Project tasks accept direct raster images. Reject raw embeds, remote
+ * loaders, host path overrides and references that cannot be pinned. */
+export function exportResources(lease:SourceLease,check:(file:string)=>void) {
+  const refs = references(lease)
+  if (refs.length > 128 || /<\s*[a-z!]|(?:typora-root-url|typora-copy-images-to|bibliography|include-before-body|include-after-body|header-includes|resource-path|csl|template|filters)\s*:|(?:https?|file|ftp|javascript):|\\(?:includegraphics|input|href)\b|!\s*\[\[|^\s*(?:\x60{3,}|~{3,})(?:mermaid|flow|sequence)/im.test(lease.markdown) ||
+      refs.length !== (lease.markdown.match(/!\[/g) ?? []).length) throw new Refusal('TARGET_UNSAFE')
+  let bytes = 0
+  const snapshots = refs.map(ref => {
+    if (ref.syntax !== 'markdown-inline' || (!ref.resolved.fsPath && ref.resolved.kind !== 'data')) throw new Refusal('TARGET_UNSAFE')
+    if (ref.resolved.fsPath) check(ref.resolved.fsPath)
+    const image = imageAt(lease,ref)
+    if (image.format === 'svg+xml' || (bytes += image.bytes.length) > 32 * 1024 * 1024) throw new Refusal('TARGET_UNSAFE')
+    return {ref,hash:image.hash}
+  })
+  return (output:string) => {
+    check(output)
+    for (const {ref,hash} of snapshots) if (ref.resolved.fsPath) {
+      check(ref.resolved.fsPath)
+      if (imageAt(lease,ref).hash !== hash) throw new Refusal('RESOURCE_CHANGED')
+    }
+  }
+}
+
 export function assetServices(ports: AssetPorts): TaskServices {
   const formats = (): Format[] => [...availableFormats(ports.installed), ...numberedFormats.filter(f => ports.copies?.numbering(f))]
   return {
@@ -213,12 +251,13 @@ export function assetServices(ports: AssetPorts): TaskServices {
     },
     gallery: () => [...(ports.library() ? ['library'] : []), ...(ports.remote?.() ? ['github'] : [])],
     share: () => !!ports.remote?.(),
-    plan(args, lease, indices) {
+    plan(args, lease, indices, check) {
       if (isNumbered(args.format)) {
+        if (check) throw new Refusal('PERMISSION_DENIED')
         if (!ports.copies) throw new Refusal('CAPABILITY_UNAVAILABLE')
         return numberedPlan(args.format,lease,ports.copies)
       }
-      if (args.format) return exportPlan(args.format, lease.key, () => formats().includes(args.format!))
+      if (args.format) return exportPlan(args.format,lease.key,() => formats().includes(args.format!),check && exportResources(lease,check))
       if (args.scope === 'library') {
         const location = ports.library()
         if (!location) throw new Refusal('CAPABILITY_UNAVAILABLE')
@@ -241,7 +280,8 @@ export function assetServices(ports: AssetPorts): TaskServices {
       const all = indices.length ? references(lease) : []
       const refs = indices.map(i => all[i])
       if (refs.some(r => !r)) throw new Refusal('RESOURCE_CHANGED')
-      if (args.action && args.action !== 'download' && args.action !== 'upload') return conversion(ports, lease, refs, args.action, args.target === 'document-directory')
+      if (args.action && args.action !== 'download' && args.action !== 'upload')
+        return conversion(ports,lease,refs,args.action,args.target === 'document-directory',check)
       const remote = ports.remote?.()
       if (!remote) throw new Refusal('CAPABILITY_UNAVAILABLE')
       return remote.plan(args, lease, refs, r => imageAt(lease, r))

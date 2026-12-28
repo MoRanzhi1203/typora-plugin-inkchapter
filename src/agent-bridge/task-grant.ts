@@ -11,6 +11,8 @@ import { isObject,permissions,type Permission } from './protocol'
 import { createHash } from 'crypto'
 import type { ClientTrust,TrustReceipt } from './client-trust'
 import type { RepositoryChoice } from '../image-management/repository-access'
+import { bindProject,permitted,projectContext,reviewedPolicy,reviewedSource } from './project-context'
+import type { ProjectContext } from './project-context'
 
 type Launch={exe:string;document:string;data:string;binding:string}
 export type Automation = 'manual'|'auto-when-safe'|'unattended-test'
@@ -18,7 +20,7 @@ export const untilRevoked=8640000000000000
 export type TaskBoundary = 'document'|'folder'
 export type DocumentChoice = 'read'|'inspect'|'propose'|'operate'|'save'
 export type ApprovedAccess = {preset?:Preset;choice:DocumentChoice;permissions:Permission[];directories:DirectoryChoices;selected:RepositoryChoice[]}
-export type VerifiedClient = {fingerprint?:string;client:{label:string;version:string;id?:string}}
+export type VerifiedClient = {fingerprint?:string;client:{label:string;version:string;id?:string};project?:ProjectContext}
 const stamp = (file:string,directory=false) => {
   const s = checkedLocal(file,directory)
   if (!s.ino) throw new Refusal('TARGET_UNSAFE')
@@ -26,6 +28,28 @@ const stamp = (file:string,directory=false) => {
 }
 const context = (peer:VerifiedClient,direct=false)=>JSON.stringify(direct ? ['direct-v1',peer.client.id] : [peer.client.id,peer.client.label,peer.client.version])
 const clone = (a:ApprovedAccess):ApprovedAccess=>({preset:a.preset,choice:a.choice,permissions:[...a.permissions],directories:{...a.directories},selected:a.selected.map(item=>({...item}))})
+
+// Cross-document, network and installation operations require their own resource checks.
+const dynamicKeys:readonly Permission[]=['documentHistory','replaceDocument','headingOwnership','captionNames','viewControl',
+  'moduleInspect','moduleManage','indentRead','indentWrite','lockRead','lockControl','filePath','printRead','typographyRead',
+  'documentCreate','documentSaveAs','documentOpen','documentProperties','configRead','configWrite','resources','sourceImages',
+  'imagePlace','imageConvert','export','libraryRead','libraryStats']
+export function dynamicPlan(client:string,policy:unknown,access:ApprovedAccess,automation:Automation,issued:number) {
+  const review=reviewedPolicy(policy)
+  const {choice,preset,permissions:keys,directories,selected}=access
+  if (!['codex','trae','dsh'].includes(client) || !Number.isSafeInteger(issued) || issued<0 ||
+      !['manual','auto-when-safe'].includes(automation) || !['inspect','save'].includes(choice) ||
+      !preset || preset!==resolvePreset(choice,keys,preset) || (preset==='read')!==(choice==='inspect') ||
+      choice==='inspect' && automation!=='manual' || selected.length || !Array.isArray(keys) ||
+      keys.some(key=>!dynamicKeys.includes(key)) || new Set(keys).size!==keys.length ||
+      !isObject(directories) || Object.keys(directories).some(k=>k!=='sourceRoot' && k!=='libraryRoot') ||
+      keys.includes('imagePlace') && !keys.includes('sourceImages') ||
+      keys.includes('libraryRead')!==!!directories.libraryRoot ||
+      keys.includes('sourceImages')!==!!directories.sourceRoot) throw new Refusal('PERMISSION_DENIED')
+  const resources=Object.entries(directories).map(([role,root])=>[role,reviewedSource(root,review.policy.excluded)])
+  return {issued,expires:untilRevoked,automation,context:JSON.stringify(['direct-v1',client]),boundary:'dynamic',
+    ...review,resources,preset,choice,permissions:keys,directories,repositories:[]}
+}
 
 /** A local, expiring task may span transport sessions but never transfers an editing lease. */
 export class TaskGrant {
@@ -37,6 +61,10 @@ export class TaskGrant {
   private readonly anchor:string
   private readonly directories=new Map<DirectoryRole,string>()
   private live=true
+  private projectValid?:()=>boolean
+  private policyDigest?:string
+  get checkpointBinding() {return JSON.stringify([this.receipt?.revision,this.policyDigest])}
+  get dynamic() {return !!this.projectValid}
   constructor(peer:VerifiedClient,lease:Pick<SourceLease,'key'|'markdown'>,readonly boundary:TaskBoundary,access:ApprovedAccess,readonly expires:number,
       readonly automation?:Automation,readonly launch?:Launch) {
     if (!launch && automation==='unattended-test') throw new Refusal('PERMISSION_DENIED')
@@ -68,6 +96,7 @@ export class TaskGrant {
   }
   /** Persist only a digest of each exact local repository binding; never copy profile material. */
   serialize(issued:number,expires=this.automation ? untilRevoked : issued+86400000) {
+    if (this.dynamic) throw new Refusal('PERMISSION_DENIED')
     const {choice,permissions,directories,selected}=this.access
     const repositories=selected.map(({slot,binding,cli,share,create,update,upload})=>({slot,cli,share,create,update,upload,
       digest:createHash('sha256').update(binding).digest('hex')}))
@@ -79,6 +108,27 @@ export class TaskGrant {
   }
   static reopen(payload:string,peer:VerifiedClient,lease:SourceLease,now:number,repositories:()=>readonly RepositoryChoice[]) {
     const data=JSON.parse(payload)
+    if (data?.boundary==='dynamic') {
+      const ctx=projectContext(peer.project,peer.client.id)
+      const access:ApprovedAccess={choice:data.choice,preset:data.preset,permissions:data.permissions,directories:data.directories,selected:[]}
+      const plan=dynamicPlan(ctx.client,data.policy,access,data.automation,data.issued)
+      if (data.issued>now || JSON.stringify(plan)!==payload) throw new Refusal('DOC_NOT_AUTHORIZED')
+      const {original}=documentFolder(lease)
+      const current=bindProject(plan,ctx,original)
+      const task=new TaskGrant(peer,lease,'document',access,untilRevoked,plan.automation)
+      task.policyDigest=createHash('sha256').update(payload).digest('hex')
+      const binding=JSON.stringify(ctx)
+      task.projectValid=()=>current() && JSON.stringify(projectContext(peer.project,peer.client.id))===binding
+      task.outputAllowed=file=>task.live && task.projectValid!() && ctx.targets.some(target=>!path.relative(target,file))
+      task.checkResource=(file,library=false)=>{
+        permitted(file,plan.policy.excluded)
+        if (!task.live || !task.projectValid!() || library && (!task.access.directories.libraryRoot ||
+            path.relative(task.access.directories.libraryRoot,file) || stamp(file,true)!==task.directories.get('libraryRoot')))
+          throw new Refusal('DOC_NOT_AUTHORIZED')
+      }
+      return task
+    }
+    if (peer.project) throw new Refusal('DOC_NOT_AUTHORIZED')
     if (!isObject(data) || typeof data.issued!=='number' || typeof data.expires!=='number' || !Number.isSafeInteger(data.issued) ||
         data.issued>now || data.expires!==(data.automation===undefined ? data.issued+86400000 : untilRevoked) ||
         now>=data.expires || data.context!==context(peer,data.automation!==undefined) ||
@@ -100,10 +150,16 @@ export class TaskGrant {
     if (task.serialize(data.issued)!==payload) throw new Refusal('DOC_NOT_AUTHORIZED')
     return task
   }
-  valid(now:number) { return this.live && now<this.expires && (!this.saved || this.saved.active()) }
+  private outputAllowed?:(file:string)=>boolean
+  checkResource?:(file:string,library?:boolean)=>void
+  allowsOutput(file:string) {return !this.dynamic || !!this.outputAllowed?.(file)}
+  valid(now:number) {
+    try {return this.live && now<this.expires && (!this.saved || this.saved.active()) && (!this.projectValid || this.projectValid())}
+    catch {return false}
+  }
   revoke() { this.live=false }
   describe() {
-    return {id:this.id,automation:this.automation,preset:this.access.preset!,persistent:!!this.saved,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
+    return {id:this.id,dynamic:this.dynamic,automation:this.automation,preset:this.access.preset!,persistent:!!this.saved,fingerprint:this.fingerprint,root:this.root,boundary:this.boundary,choice:this.access.choice,
       expires:this.expires,permissions:[...this.access.permissions]}
   }
   accepts(peer:VerifiedClient,lease:SourceLease,now:number) {
@@ -117,11 +173,12 @@ export class TaskGrant {
   }
   bind(peer:VerifiedClient,lease:SourceLease,now:number) {
     if (!this.accepts(peer,lease,now)) throw new Refusal('DOC_NOT_AUTHORIZED')
-    const file=documentFolder(lease).original, physical=stamp(file)
+    const {original:file,parent}=documentFolder(lease), physical=stamp(file)
     return (current:SourceLease,time:number)=>{
       try {
         return current.key===lease.key && current.generation===lease.generation && current.renderer===lease.renderer &&
-          current.editor===lease.editor && current.root===lease.root && this.accepts(peer,current,time) && stamp(file)===physical
+          current.editor===lease.editor && current.root===lease.root && this.accepts(peer,current,time) &&
+          documentFolder(current).parent===parent && stamp(file)===physical
       } catch { return false }
     }
   }

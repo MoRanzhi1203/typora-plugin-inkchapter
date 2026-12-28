@@ -15,6 +15,15 @@ export interface ImageSelection {
   report: (message: string) => void
 }
 
+export interface ImagePanelPreferences {
+  saveLocations?: Partial<Record<ImageSaveLocation, boolean>>
+  search?: string
+  source?: string
+  format?: string
+  sort?: number
+  shareFromDisk?: boolean
+}
+
 // Draw only the editor's decoded pixels. Reusing an HTTPS src on a second img can
 // repeat a request; cross-origin canvases are display-only (no readback/export).
 function remoteThumbnail(img: HTMLImageElement) {
@@ -33,11 +42,13 @@ function remoteThumbnail(img: HTMLImageElement) {
 }
 
 export function buildImageReferencePanel(input: {
+  signal?: AbortSignal
   lease: SourceLease
   refs?: ReturnType<typeof parseMarkdownImageReferences>
   view?: DocumentObjectRegistry | null
   resources?: number
   policy?: ImagePolicy
+  preferences?: ImagePanelPreferences
   library?: string | null
   project?: string | null
   cloud?: () => boolean
@@ -65,7 +76,7 @@ export function buildImageReferencePanel(input: {
   gallery?(): void
   projectMigration(): Promise<void>
 }) {
-  const { lease } = input
+  const { lease, preferences = {} } = input
   const refs = input.refs ?? parseMarkdownImageReferences(lease.markdown, lease.key)
   const root = document.createElement('section')
   root.className = 'inkchapter-document-images'
@@ -91,7 +102,7 @@ export function buildImageReferencePanel(input: {
   const proofs = new Map<string,ImageProof>()
   const resources = input.resources ?? new Set(refs.map(ref => ref.rawDestination)).size
   const filtered = listFilter(root.querySelector('details')!, () => {
-    filter.value = format.value = ''; sort.selectedIndex = 0; render()
+    filter.value = format.value = ''; sort.selectedIndex = 0; changeFilters()
   })
   for (const menu of Array.from(root.querySelectorAll('details'))) {
     menu.ontoggle = () => {
@@ -100,6 +111,7 @@ export function buildImageReferencePanel(input: {
   }
   const feedback = root.querySelector('output')!
   const report = (message: string) => {
+    if (input.signal?.aborted) return
     if (!message.startsWith('已复制')) { feedback.textContent = message; return }
     const note = document.createElement('span')
     note.textContent = message
@@ -108,11 +120,20 @@ export function buildImageReferencePanel(input: {
     if (fade) fade.onfinish = () => note.remove()
   }
   const live = () => input.current() || (report('文档已变化，请重新打开图片页'), false)
-  const previews = new WeakMap<Element, (visible: boolean) => void>()
+  const previews = new Map<Element, (visible: boolean) => void>()
+  const cleanupThumbnails: (() => void)[] = []
   let observer: IntersectionObserver | undefined
+  input.signal?.addEventListener('abort', () => {
+    observer?.disconnect()
+    observer = undefined
+    for (const show of previews.values()) show(false)
+    previews.clear()
+    for (const cleanup of cleanupThumbnails.splice(0)) cleanup()
+  }, {once: true})
   const watch = (button: HTMLElement, show: (visible: boolean) => void) => {
-    if (typeof IntersectionObserver === 'undefined') return
+    if (input.signal?.aborted || typeof IntersectionObserver === 'undefined') return
     observer ??= new IntersectionObserver(entries => {
+      if (input.signal?.aborted) return
       const live = root.isConnected && entries.some(e => e.isIntersecting) && input.current()
       for (const e of entries) previews.get(e.target)?.(live && e.isIntersecting)
     })
@@ -208,7 +229,11 @@ export function buildImageReferencePanel(input: {
           render(false)
         }
       }
-      const loaded = () => { if (row.isConnected && input.current()) paint(); else clear() }
+      const loaded = () => {
+        if (input.signal?.aborted) return
+        if (row.isConnected && input.current()) paint()
+        else clear()
+      }
       watch(locate, visible => {
         if (visible) {
           img.addEventListener('load', loaded)
@@ -222,6 +247,7 @@ export function buildImageReferencePanel(input: {
       })
     } else if (preview && /^(?:data:image\/|blob:|file:|typora:)/i.test(preview)) {
       thumb.onerror = () => { thumb.removeAttribute('src'); thumb.classList.add('is-unavailable') }
+      cleanupThumbnails.push(() => { thumb.onerror = null })
       thumb.src = preview
     }
     describe()
@@ -230,6 +256,11 @@ export function buildImageReferencePanel(input: {
     return { item, describe, resolve, file: fsPath, project }
   })
   for (const type of new Set(items.map(({item}) => item.type))) format.add(new Option(type.toUpperCase(),type))
+  search.value = preferences.search ?? ''
+  filter.value = preferences.source ?? ''
+  format.value = preferences.format ?? ''
+  if (format.selectedIndex < 0) format.selectedIndex = 0
+  sort.selectedIndex = preferences.sort ?? 0
   let matching: typeof items = []
   const checked = () => matching.filter(({item}) => item.check.checked)
   function showCount(resetFeedback = true) {
@@ -262,7 +293,15 @@ export function buildImageReferencePanel(input: {
     }
     showCount(resetFeedback)
   }
-  search.oninput = filter.onchange = sort.onchange = format.onchange = () => render()
+  function changeFilters() {
+    if (!live()) return
+    preferences.search = search.value
+    preferences.source = filter.value
+    preferences.format = format.value
+    preferences.sort = sort.selectedIndex
+    render()
+  }
+  search.oninput = filter.onchange = sort.onchange = format.onchange = changeFilters
   // Group only this panel's pending local reads. Never retain filesystem facts across documents.
   void (async () => {
     const files = new Map<string, typeof items>()
@@ -277,6 +316,7 @@ export function buildImageReferencePanel(input: {
     for (let i = 0; i < pending.length; i += 8) {
       await Promise.all(pending.slice(i,i+8).map(async ([file, group]) => {
         const stat = await fs.promises.stat(file).catch(() => undefined)
+        if (input.signal?.aborted) return
         for (const {item, describe} of group) {
           const wasMissing = item.missing
           item.missing = !stat?.isFile()
@@ -395,11 +435,16 @@ export function buildImageReferencePanel(input: {
   })
   type Ref = typeof refs[number]
   const saveMenu = saveRoot.closest('details')!
+  const saveLocations = preferences.saveLocations ??= {}
   const toggles = imageLocations.map(location => {
     const label = document.createElement('label'), box = document.createElement('input')
     box.type = 'checkbox'; box.value = location
-    box.checked = input.policy ? input.policy.saveLocations.includes(location) : location === 'project'
-    box.onchange = () => updateConversions(checked())
+    box.checked = saveLocations[location] ?? (input.policy ? input.policy.saveLocations.includes(location) : location === 'project')
+    box.onchange = () => {
+      if (!live()) return
+      saveLocations[location] = box.checked
+      updateConversions(checked())
+    }
     label.append(box, locationNames[location]); saveRoot.append(label)
     return { location, box }
   })
@@ -511,6 +556,8 @@ export function buildImageReferencePanel(input: {
   const disk = document.createElement('select')
   disk.setAttribute('aria-label','分享内容来源')
   disk.add(new Option('当前编辑内容','editor')); disk.add(new Option('已保存版本','disk'))
+  disk.value = preferences.shareFromDisk ? 'disk' : 'editor'
+  disk.onchange = () => { if (live()) preferences.shareFromDisk = disk.value === 'disk' }
   sharing.append(disk)
   const shareNote = document.createElement('small')
   shareNote.textContent = '分享整篇文档，生成独立副本。'

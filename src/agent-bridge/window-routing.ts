@@ -21,7 +21,9 @@ export class WindowRouting<T> {
   readonly slots:WindowSlot<T>[]
   private selected?:WindowSlot<T>
   private explicit=false
-  constructor(routes:readonly string[],private random:()=>string,private probe:(slot:WindowSlot<T>,signal:AbortSignal)=>Promise<Probe>) {
+  private selectionRequired=false
+  constructor(routes:readonly string[],private random:()=>string,private probe:(slot:WindowSlot<T>,signal:AbortSignal)=>Promise<Probe>,
+      private pinSelection=false) {
     this.slots = routes.map((route,i) => ({ route,slot:i+1,windowId:random() }))
     if (routes.length === 1) this.selected = this.slots[0]
   }
@@ -32,12 +34,13 @@ export class WindowRouting<T> {
     const next = routes.map((route,i)=>previous.get(route) ?? {route,slot:i+1,windowId:this.random()})
     for (const slot of this.slots) if (!next.includes(slot)) close(slot)
     if (this.selected && (!next.includes(this.selected) || !this.explicit && next.length>1)) {
+      if (this.pinSelection) this.selectionRequired=true
       this.selected=undefined
       this.explicit=false
     }
     next.forEach((slot,i)=>{slot.slot=i+1})
     this.slots.splice(0,this.slots.length,...next)
-    if (!this.selected && next.length===1) this.selected=next[0]
+    if (!this.selectionRequired && !this.selected && next.length===1) this.selected=next[0]
   }
   current() {
     if (!this.slots.length) throw 'HOST_OFFLINE'
@@ -59,6 +62,7 @@ export class WindowRouting<T> {
     return { items }
   }
   async select(id:string,signal:AbortSignal) {
+    if (this.pinSelection) this.selectionRequired=true
     this.selected = undefined
     this.explicit=false
     const slot = this.slots.find(row => row.windowId === id)
@@ -67,6 +71,7 @@ export class WindowRouting<T> {
     if (signal.aborted) throw 'CANCELLED'
     if ('reason' in info) throw info.reason
     this.selected = slot
+    this.selectionRequired=false
     this.explicit=true
     return { slot:slot.slot,windowId:id,paired:info.paired,status:'SELECTED' }
   }

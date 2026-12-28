@@ -7,6 +7,25 @@ import { IMAGE_LIBRARY_MARKER, IMAGE_LIBRARY_MARKER_SCHEMA_VERSION } from './ima
 
 export interface LibraryFile { name: string; indexed: boolean; bytes: number; stamp: number }
 
+export function libraryReadMessage(error: unknown): string | undefined {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code
+    ?? (error instanceof Error ? error.message : '')
+  switch (code) {
+    case 'LIBRARY_DISABLED': return '本地图库未启用。请在图片与资源设置中启用。'
+    case 'LIBRARY_NOT_INITIALIZED': return '本地图库未初始化。请在图片与资源设置中初始化。'
+    case 'LIBRARY_CONFIG_READ_FAILED': return '图库配置读取失败。请检查图片配置后刷新。'
+    case 'LIBRARY_PATH_MISSING': return '图库路径不存在。请检查磁盘或重新选择目录。'
+    case 'EACCES':
+    case 'EPERM': return '图库目录访问权限不足。请检查权限后刷新。'
+    case 'INDEX_CORRUPT':
+    case 'INDEX_READ_FAILED': return '图库索引异常。请检查或恢复索引后刷新。'
+    case 'LIBRARY_INVALID_MARKER': return '图库标记无效。请核对图库目录与版本。'
+    case 'INVALID_IMAGE_DATA_DIRECTORY':
+    case 'IMAGE_DATA_DIRECTORY_CHANGED': return '图库配置路径无效或已变化。请检查配置目录后重新打开。'
+    default: return undefined
+  }
+}
+
 async function checked(target: string, kind: 'file' | 'directory') {
   const stat = await fs.lstat(target)
   if ((kind === 'file' ? !stat.isFile() : !stat.isDirectory()) || path.relative(target, await fs.realpath(target)) !== '') {
@@ -18,11 +37,16 @@ async function checked(target: string, kind: 'file' | 'directory') {
 /** Refuse arbitrary directories, junctions and unmarked roots. Nothing is created on read. */
 export async function checkedLibrary(root: string) {
   if (!path.isAbsolute(root) || root === path.parse(root).root || /^[/\\]{2}/.test(root)) throw Error('请选择本地图库目录。')
+  if (root.split(/[/\\]/).includes('..')) throw Error('请选择本地图库目录。')
+  if (!await migrationPathExists(root, true)) throw Error('LIBRARY_PATH_MISSING')
   await checked(root, 'directory')
   const marker = path.join(root, IMAGE_LIBRARY_MARKER)
-  if ((await checked(marker, 'file')).size > 4096) throw Error('图库标识无效。')
-  const data = JSON.parse(await fs.readFile(marker, 'utf8'))
-  if (data?.createdBy !== 'inkchapter' || data.schemaVersion !== IMAGE_LIBRARY_MARKER_SCHEMA_VERSION) throw Error('图库版本不匹配。')
+  if (!await migrationPathExists(marker)) throw Error('LIBRARY_NOT_INITIALIZED')
+  if ((await checked(marker, 'file')).size > 4096) throw Error('LIBRARY_INVALID_MARKER')
+  const text = await fs.readFile(marker, 'utf8')
+  let data
+  try { data = JSON.parse(text) } catch { throw Error('LIBRARY_INVALID_MARKER') }
+  if (data?.createdBy !== 'inkchapter' || data.schemaVersion !== IMAGE_LIBRARY_MARKER_SCHEMA_VERSION) throw Error('LIBRARY_INVALID_MARKER')
   return root
 }
 
@@ -52,7 +76,7 @@ export class LocalLibrary {
   async browse(parts: readonly string[], signal: AbortSignal, withIndex = false) {
     const dir = await this.directory(parts)
     const files: LibraryFile[] = [], folders: string[] = []
-    if (!dir || signal.aborted) return { files, folders }
+    if (signal.aborted) return { files, folders }
     const indexed = new Set<string>()
     if (withIndex) {
       await this.index.load()
@@ -60,6 +84,7 @@ export class LocalLibrary {
         if (loc.type === 'library') indexed.add(path.normalize(loc.locator))
       }
     }
+    if (!dir || signal.aborted) return { files, folders }
     for (const entry of await fs.readdir(dir, { withFileTypes: true })) {
       if (signal.aborted) return { files: [], folders: [] }
       if (entry.isDirectory() && !entry.name.startsWith('.')) { folders.push(entry.name); continue }

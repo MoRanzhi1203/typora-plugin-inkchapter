@@ -5,6 +5,7 @@ type Cursor = NonNullable<ReturnType<typeof nativeCursor>>
 export type Direction = 'undo' | 'redo'
 export interface NativeHistory {
   snapshot(): Cursor | undefined
+  witnessed?(command:object): boolean
   apply(lease: SourceLease, direction: Direction, expected: string, current: () => boolean, matches: (after: boolean) => boolean): void
 }
 function reload(value: unknown) {
@@ -29,12 +30,17 @@ export class BufferHistory {
   capture(before: string, after: string, generation: number, write: () => void) {
     if (before === after) return write()
     const prior = this.read(), old = prior?.stack[prior.index + 1]
+    const empty = prior?.index === -1 && prior.stack.length === 0
     try { write() } catch (error) { this.clear(); throw error }
     // Failure to witness an already verified commit must not invite a repeated write.
     try {
       const next = this.read(), command = next && reload(next.stack[next.index])
       if (!prior || !next || !command || command === old || next.manager !== prior.manager || next.stack !== prior.stack ||
-          next.index !== prior.index + 1 || next.index !== next.stack.length - 1) return this.clear()
+          next.index !== next.stack.length - 1) return this.clear()
+      // Typora may initialize a rich document's empty stack before appending
+      // the first reload. Only the host-witnessed reload is ours, never its predecessor.
+      if (next.index !== prior.index + 1 && !(empty && next.index === 1 && !reload(next.stack[0]) &&
+          this.native.witnessed?.(command))) return this.clear()
       this.entries.length = this.position
       const top = this.entries[this.position - 1]
       if (top && (top.after !== before || top.generation !== generation || top.index !== prior.index || !this.matches(top,next.index,next))) this.clear()

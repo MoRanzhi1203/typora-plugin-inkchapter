@@ -168,7 +168,8 @@ export class DocumentGrant {
   private readonly diagnosticIds = new Map<string,DocumentDiagnosticsSnapshot['diagnostics'][number]>()
   private readonly diagnosticRefs = new WeakMap<DocumentDiagnosticsSnapshot['diagnostics'][number],string>()
   constructor(private port: SourcePort, private lease: SourceLease, readonly hostInstanceId: string, readonly inspect: boolean, readonly propose = false,
-    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false, private ping = false) {
+    readonly permissions: readonly Permission[] = [], readonly inboxOnly = false, readonly continuous = false, readonly canSave = false, private ping = false,
+    readonly checkResource?:(file:string,library?:boolean)=>void) {
     if (continuous && permissions.includes('documentHistory') && port.writer?.history) this.history = new BufferHistory(port.writer.history,opaque)
   }
   commit(...args: Parameters<NonNullable<SourcePort['writer']>['commit']>) {
@@ -223,6 +224,8 @@ export class DocumentGrant {
 
   private readonly allowStructure: Access = a => !this.inboxOnly && this.inspect && this.propose &&
     a.target === 'document' && a.preview && a.editOwnership === 'document-exclusive' && (
+    a.id === 'document.properties' ? this.continuous && a.moduleId === 'source-safety' && this.permissions.includes('documentProperties') &&
+      a.effect === 'buffer-write' && a.permissions.join() === 'document.write,document.properties' :
     a.id === 'object.reuse-image' ? a.moduleId === 'code-caption' && this.permissions.includes('resources') &&
       a.effect === 'buffer-write' && a.permissions.join() === 'document.write,resource.read' :
     a.id === 'heading.reconcile' ? a.moduleId === 'headings' && this.permissions.includes('headingOwnership') &&
@@ -285,7 +288,7 @@ export class DocumentGrant {
       const result = registry.invoke(args.capabilityId!, args.schemaVersion!, args.generation!, args.input!, this.allowStructure,
         { markdown, sections: this.nodes ?? [], ...(isObjectProposal(args.capabilityId) && { objectHandles:this.objectHandles }),
           ...(nameOwner(args.capabilityId) && { missingName }),
-          ...((reconcile || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || nameOwner(args.capabilityId)) && { stage }) })
+          ...((reconcile || args.capabilityId === 'document.properties' || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || nameOwner(args.capabilityId)) && { stage }) })
       this.snapshot(args)
       if (registry !== this.port.actions || args.generation !== registry.generation) return fail('STALE_PLAN')
       return result as { patches: Patch[]; summary: string }
@@ -300,7 +303,7 @@ export class DocumentGrant {
     if (args.capabilityId !== 'image.validate' || !registry || !services?.validateImage) return fail('CAPABILITY_UNAVAILABLE')
     try {
       registry.checkRead(args.capabilityId,args.schemaVersion!,args.generation!,args.input!,this.allow)
-      const verified = await services.validateImage(lease,Number(args.input!.index),Number(args.input!.line),signal)
+      const verified = await services.validateImage(lease,Number(args.input!.index),Number(args.input!.line),signal,this.checkResource)
       if (signal.aborted) return fail('CANCELLED')
       if (registry !== this.port.actions || services !== this.port.services) return fail('STALE_PLAN')
       return this.action('inkchapter_invoke_action',args,undefined,verified)
@@ -330,7 +333,7 @@ export class DocumentGrant {
         objectReads.has(args.capabilityId!) ? { markdown:lease.markdown, sections:[], objectHandles:this.objectHandles } :
         validatedImage ? { markdown: lease.markdown, sections: [], validatedImage } :
         (args.capabilityId === 'section.locate' || args.capabilityId === 'section.fold') && current ? { markdown:lease.markdown,sections:this.nodes ?? [] } :
-        args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease) } :
+        args.capabilityId === 'image.search' ? { markdown: lease.markdown, sections: [], imageFacts: () => this.port.services!.inspect(lease,this.checkResource) } :
         args.capabilityId === 'diagnostic.locate' && current ? { markdown:lease.markdown,sections:[],diagnosticIndex:(handle,snapshot) => {
           if (!current()) return fail('EDIT_OWNERSHIP_REQUIRED')
           const frame = this.diagnostics, item = this.diagnosticIds.get(handle)
@@ -349,7 +352,7 @@ export class DocumentGrant {
   call(tool: Tool, args: Args, direct=false) {
     const live = this.current()
     if (tool === 'inkchapter_get_capabilities') return capabilities(true, this.inspect, this.port.checking(), this.propose, !!this.port.planner?.(),
-      this.permissions.some(usesResources) && this.port.services ? permitted(this.permissions, this.port.services) : undefined,
+      this.permissions.some(usesResources) && this.port.services ? permitted(this.permissions, this.port.services, !!this.checkResource) : undefined,
       this.permissions.includes('dispatch'), this.inboxOnly, !!this.port.actions?.discover(this.visible).items.some(a => a.available), this.continuous, this.canSave && !!this.port.writer?.save,
       this.continuous && this.permissions.includes('moduleManage') && !!this.port.modules && !!this.port.writer?.clean,
       !!this.port.configuration && this.permissions.includes('configRead'), this.continuous && !!this.port.configuration && this.permissions.includes('configWrite'),

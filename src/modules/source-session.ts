@@ -316,10 +316,13 @@ export class SourceSession {
         live.revision === lease.revision && live.markdown === lease.markdown
     } catch { return false }
   }
+  private reloadWitness = new WeakSet<object>()
+  witnessedAgentReload(command:object) { return this.reloadWitness.has(command) }
   commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
     authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean,
     sectionMove?: import('../infrastructure/section-rotation').Rotation,
     reviewedBody?: import('../infrastructure/reviewed-object-body').ReviewedBody): void {
+    this.reloadWitness = new WeakSet<object>()
     if (reviewedBody && delegated) throw Error('APPROVAL_REQUIRED')
     if (this.disposed) throw Error('SOURCE_UNBOUND')
     const bound = this.binding()
@@ -349,7 +352,8 @@ export class SourceSession {
         const handoff = this.handoffRevision
         try {
           ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
-          bindOptions?.()
+          const command = bindOptions?.()
+          if (command && action === 'agent') this.reloadWitness.add(command)
           this.stopFences?.()
           this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
         } catch (error) {

@@ -9,7 +9,8 @@ import { pathToFileURL } from 'url'
 import type { ModuleScope } from '../core/module-runtime'
 import type { PackageFeature, PackageHost } from './package-host'
 import { resolveImageSettings } from '../image-management/image-settings'
-import { resolveImageDataPaths } from '../image-management/image-data-paths'
+import { bindImageHostDataDirectory, resolveImageDataPaths } from '../image-management/image-data-paths'
+import { libraryReadMessage } from '../image-management/local-library'
 import type { LibraryFile, LocalLibrary } from '../image-management/local-library'
 import './library.scss'
 
@@ -27,7 +28,7 @@ class LibraryPage extends SettingTab {
   get name() { return '本地图库' }
   private session?: AbortController
   private seq = 0
-  constructor(private host: PackageHost, private scope: ModuleScope) { super() }
+  constructor(private host: PackageHost, private scope: ModuleScope, private dataDirectory: () => string) { super() }
   onhide() {
     this.session?.abort()
     this.session = undefined
@@ -54,8 +55,8 @@ class LibraryPage extends SettingTab {
     const run = (work: () => Promise<void>) => {
       if (!current()) return
       void this.scope.run(work).catch(error => {
-        if (current()) notice.textContent = error instanceof Error && /^[一-龥]/.test(error.message)
-          ? error.message : '操作未完成，请检查图库标记、索引和目录权限。'
+        if (current()) notice.textContent = libraryReadMessage(error) ??
+          (error instanceof Error && /^[一-龥]/.test(error.message) ? error.message : '操作未完成，请检查图库标记、索引和目录权限。')
       })
     }
     const previous = button('上一页', () => { page--; draw() })
@@ -124,14 +125,12 @@ class LibraryPage extends SettingTab {
       const { resolveImageSettings } = await import('../image-management/image-settings')
       const cfg = resolveImageSettings(settings.get('image'))
       if (!current()) return
-      if (!cfg.globalLibrary.root || cfg.globalLibrary.mode === 'off') {
-        notice.textContent = '选择带有墨章标记的图库目录，即可浏览、检索和收录其中的图片。'
-        return
-      }
+      if (!cfg.enabled || cfg.globalLibrary.mode === 'off') throw Error('LIBRARY_DISABLED')
+      if (!cfg.globalLibrary.root) throw Error('LIBRARY_NOT_INITIALIZED')
       const { resolveImageDataPaths } = await import('../image-management/image-data-paths')
       const { LocalLibrary } = await import('../image-management/local-library')
       if (!current()) return
-      const paths = resolveImageDataPaths(dataDir, { settings: cfg })
+      const paths = resolveImageDataPaths(this.dataDirectory(), { settings: cfg })
       library = new LocalLibrary(cfg.globalLibrary.root, paths.assetIndexFile)
       rows = await library.list(session.signal)
       if (current()) draw()
@@ -141,14 +140,15 @@ class LibraryPage extends SettingTab {
 
 export const activate: PackageFeature = (host, scope) => {
   const dir = host.app.config.dataDir
+  const dataDirectory = bindImageHostDataDirectory(() => host.app.config.dataDir)
   const service = new ImageDocumentScopeService({
     getActiveDocumentPath:() => !scope.signal.aborted && host.app.config.dataDir === dir ? host.app.workspace.activeFile ?? null : null,
     getGlobalSettings:() => resolveImageSettings(host.settings.get('image')),
-    store:new ImageScopeStore({ dataRoot:resolveImageDataPaths(dir).dataRoot }),
+    store:new ImageScopeStore({ dataRoot:resolveImageDataPaths(dataDirectory()).dataRoot }),
   })
   scope.provide('library.migration',projectAccess(host.app.workspace))
-  scope.provide('library.policy',policyEditor(service,() => {},globalPolicy(host.configuration,() => host.app.config.dataDir)))
-  scope.provide('library.overview',storageReader(() => host.app.config.dataDir,() => host.settings.get('image')))
+  scope.provide('library.policy',policyEditor(service,() => {},globalPolicy(host.configuration,dataDirectory)))
+  scope.provide('library.overview',storageReader(dataDirectory,() => host.settings.get('image')))
   scope.provide('library.folder', () => {
     const config = host.settings.get('image')?.globalLibrary
     if (scope.signal.aborted || !config || !['archive', 'index'].includes(config.mode)) return
@@ -158,7 +158,7 @@ export const activate: PackageFeature = (host, scope) => {
     const cfg = resolveImageSettings(host.settings.get('image'))
     const { root, mode } = cfg.globalLibrary
     if (scope.signal.aborted || !root || mode === 'off') return
-    const index = resolveImageDataPaths(host.app.config.dataDir, { settings: cfg }).assetIndexFile
+    const index = resolveImageDataPaths(dataDirectory(), { settings: cfg }).assetIndexFile
     return { root, index, async open() {
       const { LocalLibrary } = await import('../image-management/local-library')
       if (scope.signal.aborted || host.settings.get('image')?.globalLibrary?.root !== root) throw Error('LIBRARY_CHANGED')
@@ -169,6 +169,6 @@ export const activate: PackageFeature = (host, scope) => {
       return new LocalLibrary(root, index).list(signal)
     } }
   })
-  const view = new LibraryPage(host, scope)
+  const view = new LibraryPage(host, scope, dataDirectory)
   scope.own(host.home.addPage({ id: 'library', title: view.name, view }))
 }

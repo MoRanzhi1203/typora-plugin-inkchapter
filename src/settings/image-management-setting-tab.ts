@@ -1,6 +1,7 @@
 import type { ImageAssetService } from '../image-management/image-asset-service'
 import { previewLibraryMigration } from '../image-management/image-path-migration'
 import { openGallery } from './gallery-browser'
+import { libraryReadMessage } from '../image-management/local-library'
 import type { GalleryHost } from './gallery-browser'
 /**
  * 墨章「图片管理」设置页 = 首次初始化向导 + 日常配置入口。
@@ -809,8 +810,8 @@ export class ImageManagementSettingTab extends SettingTab {
     let views: ImageLibraryView[]
     try {
       views = await this.host.getLibraryCenter()
-    } catch {
-      target.textContent = '图库中心读取失败；编辑与文件不受影响。'
+    } catch (error) {
+      target.textContent = libraryReadMessage(error) ?? '图库中心读取失败，请检查配置后重试。'
       return
     }
     while (target.firstChild) target.removeChild(target.firstChild)

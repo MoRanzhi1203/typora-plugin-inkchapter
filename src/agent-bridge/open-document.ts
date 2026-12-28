@@ -9,10 +9,11 @@ import { checkedLocal,identity } from './local-target'
 import { opaque,Refusal,type SourcePort } from './document'
 import type { Args } from './protocol'
 
-function inspect(lease:SourceLease,name:string) {
+function inspect(lease:SourceLease,name:string,allowed?:(file:string)=>boolean) {
   try {
     if (!markdownLeaf(name)) throw Error()
     const { original,folder,parent } = documentFolder(lease), file = path.join(folder,name)
+    if (allowed && !allowed(file)) throw Error()
     if (fileKey(file) === fileKey(original) || checkedLocal(file,false,folder).size > 8388608n) throw Error()
     const origin = sampleDisk(original).version, { version,bytes } = sampleDisk(file)
     if (origin.physical === version.physical || !version.text || bytes.includes(0) || ['CR','mixed'].includes(version.eol) ||
@@ -33,11 +34,11 @@ function unchanged(t:Target) {
 /** No target content, hashes or absolute paths leave the host. A new document needs its own grant. */
 export class OpenDocument {
   private plan?: { copyPlanId?:string;name:string;planId:string;version:string;generation:number;expiresAt:number;target:Target }
-  constructor(private now:()=>number) {}
+  constructor(private now:()=>number,private allowed?:(file:string)=>boolean) {}
   release() { this.plan = undefined }
   preview(lease:SourceLease,args:Args,generation:number) {
     this.release()
-    const name = args.name!, target = inspect(lease,name), expiresAt = this.now()+30000, planId = opaque()
+    const name = args.name!, target = inspect(lease,name,this.allowed), expiresAt = this.now()+30000, planId = opaque()
     this.plan = { name,target,expiresAt,planId,version:args.version!,generation,copyPlanId:args.copyPlanId }
     return { name,planId,expiresAt,status:'PLANNED',target:'document-directory',unsaved:args.unsaved,reconnect:true }
   }
@@ -46,6 +47,7 @@ export class OpenDocument {
     if (!p || args.planId !== p.planId || args.version !== p.version || generation !== p.generation || p.expiresAt <= this.now())
       throw new Refusal('STALE_PLAN')
     this.release()
+    if (this.allowed && !this.allowed(p.target.file)) throw new Refusal('DOC_NOT_AUTHORIZED')
     try { if (!unchanged(p.target)) throw Error() } catch { throw new Refusal('RESOURCE_CHANGED') }
     if (p.expiresAt <= this.now()) throw new Refusal('STALE_PLAN')
     return p

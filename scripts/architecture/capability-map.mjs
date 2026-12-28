@@ -19,6 +19,7 @@ group('source-safety','modules/source-session','正文与文档保护',[
   ['document.undo','撤销',edit], ['document.redo','重做',edit],
 ])
 group('source-safety','modules/document-properties-dialog','文档属性与迁移',[
+  ['document.properties-read','读取当前文档规则及有效值',read],
   ['document.properties','预览和写入文档属性、固化及恢复继承',edit,'document.properties'],
   ['document.retire-layout','核验并清理已迁移的旧排版或导出版式',config],
 ])

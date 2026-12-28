@@ -5,7 +5,7 @@ import { tmpdir } from 'os'
 import { signedSession,signer } from './instance-fixture'
 
 describe('instance-bound task grants',()=>{
-  it.each(['same','folder','document','reopen','subfolder','moved','asset','replace','other','label','anonymous','legacy','inbox','concurrent','expiry','reset','revoke','ending','downgrade','handoff','proposal','post-swap','folder-swap'])('freshly binds only matching sessions: %s',async event=>{
+  it.each(['same','folder','document','reopen','subfolder','moved','asset','replace','other','label','anonymous','legacy','inbox','concurrent','expiry','reset','revoke','ending','downgrade','handoff','proposal','post-swap','folder-swap','parent-swap'])('freshly binds only matching sessions: %s',async event=>{
     const base=realpathSync(tmpdir()),dir=mkdtempSync(join(base,'ink-task-'))
     try {
       const root=join(dir,'drafts'),input=join(dir,'images'),child=join(root,'chapter'),file=join(root,'a.md'),other=join(root,'b.md')
@@ -36,7 +36,7 @@ describe('instance-bound task grants',()=>{
       if(event==='reopen')live.generation+=2
       advance(500)
       const next=pair({key:event==='other'?signer():undefined,label:event==='label'?'other':undefined,legacy:event==='anonymous',inbox:event==='inbox'})
-      if (!['folder','same','reopen','handoff','proposal','post-swap','folder-swap','downgrade'].includes(event)) {
+      if (!['folder','same','reopen','handoff','proposal','post-swap','folder-swap','parent-swap','downgrade'].includes(event)) {
         expect(next.reply()).toBeUndefined()
         expect(sessions.list().find(p=>p.id===next.id)?.pending).toBe(true)
         return
@@ -53,6 +53,14 @@ describe('instance-bound task grants',()=>{
       if(event==='post-swap'||event==='folder-swap') {
         renameSync(file,join(root,'old.md'));writeFileSync(file,'# Sample')
         expect(next.call('get_active_document',fresh).error.code).toBe('DOC_NOT_AUTHORIZED')
+      }
+      if(event==='parent-swap') {
+        const oldRoot=join(dir,'old-drafts')
+        renameSync(root,oldRoot)
+        mkdirSync(root)
+        renameSync(join(oldRoot,'a.md'),file)
+        expect(next.call('get_active_document',fresh).error.code).toBe('DOC_NOT_AUTHORIZED')
+        expect(sessions.list()).toHaveLength(0)
       }
       sessions.endTask(task.id)
       expect(sessions.list()).toHaveLength(0)

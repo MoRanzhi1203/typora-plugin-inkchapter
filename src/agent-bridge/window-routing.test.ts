@@ -4,6 +4,14 @@ import { valid,validConnector } from './protocol'
 import { windowConfig,WindowRouting } from './window-routing'
 
 const a = opaque(), b = opaque(), signal = new AbortController().signal
+it('requires reselection after the active direct window is replaced',async()=>{
+  const r=new WindowRouting([a],opaque,async()=>({paired:false}),true)
+  r.refresh([b],()=>{})
+  r.refresh([b],()=>{})
+  expect(()=>r.current()).toThrow('WINDOW_SELECTION_REQUIRED')
+  await r.select(r.slots[0].windowId,signal)
+  expect(r.current().route).toBe(b)
+})
 it('preserves the single explicit route and keeps connector tools out of host calls',async () => {
   expect(windowConfig([a])).toEqual({ routes:[a] })
   expect(windowConfig([a,'--trae','--window='+b])).toEqual({ routes:[a,b],profile:'trae' })

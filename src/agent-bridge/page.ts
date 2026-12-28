@@ -151,6 +151,7 @@ class AgentPage extends SettingTab {
       (peer.permissions?.includes('headingOwnership') ? ' · 可修复标题归属' : '') +
       (peer.permissions?.includes('captionNames') ? ' · 可改表名和代码名' : '') +
       (peer.permissions?.includes('viewControl') ? ' · 可控制视图' : '') +
+      (peer.permissions?.includes('documentProperties') ? ' · 可改本文规则属性' : '') +
       (peer.permissions?.includes('configWrite') ? ' · 可改设置' : '') +
       (peer.permissions?.includes('formatDelete') ? ' · 可删除编号格式' : ''))
     const action = held ? button(bar,recovery ? '重试恢复' : '收回编辑权',() => sessions.reclaim()) :
@@ -573,7 +574,7 @@ class AgentPage extends SettingTab {
         const inbox = button(actions, '仅接收任务', () => sessions.decide(pending.id, 'inbox'))
         inbox.title = '只接收本次预览范围，不叠加勾选项'
       }
-      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'moduleDisconnect' && key !== 'viewControl' && key !== 'configWrite' && key !== 'formatDelete' && key !== 'workflowManage')
+      const basic = () => [...selected].filter(key => key!=='markdownCopy' && !key.startsWith('profile') && key!=='uploaderSwitch' && !key.startsWith('project') && !key.startsWith('image') && key !== 'repositoryShare' && key !== 'repositoryCreate' && key !== 'repositoryUpdate' && key !== 'libraryIndex' && key !== 'closeTabs' && key !== 'fileReveal' && key !== 'documentOpen' && key !== 'documentCreate' && key !== 'documentSaveAs' && key !== 'lockControl' && key !== 'printWrite' && key !== 'printManage' && key !== 'typographyWrite' && key !== 'typographyManage' && key !== 'hostCheck' && key !== 'hostWrite' && key !== 'recoveryResolve' && key !== 'recoveryExport' && key !== 'recoveryDelete' && key !== 'documentHistory' && key !== 'workflowImages' && key !== 'workflowExport' && key !== 'moduleManage' && key !== 'moduleDisconnect' && key !== 'viewControl' && key !== 'configWrite' && key !== 'documentProperties' && key !== 'formatDelete' && key !== 'workflowManage')
       button(actions, '读取正文', () => sessions.decide(pending.id, 'read', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
       button(actions, '正文及检查', () => sessions.decide(pending.id, 'inspect', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
       const propose=button(actions, '允许提案', () => sessions.decide(pending.id, 'propose', basic(),{ sourceRoot:directories.sourceRoot },[...selection.values()],boundary,preset))
@@ -697,6 +698,7 @@ class AgentPage extends SettingTab {
         text(remember,'p','仅本人信任的实例：同一 Windows 用户下使用该实例配置的程序可在 24 小时内按上述范围重新访问，包括勾选的保存、传输或删除。每次编辑仍需本人交接。关闭联通不会清除此记录。')
         button(remember,'在本机保留上述权限 24 小时',()=>{void sessions.remember(task.id)})
       }
+      if (task.dynamic) button(row,'仅结束当前任务，保留本机授权',()=>sessions.endTask(task.id,false))
       button(row,task.persistent?'结束任务并撤销本机授权':'结束任务并撤销授权',()=>sessions.endTask(task.id))
     }
     if (!all.length) text(el, 'p', '等待已在本机设置信任的客户端连接。')

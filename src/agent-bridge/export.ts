@@ -146,7 +146,7 @@ async function exportFile(format: NativeFormat, file: string, staged: string, ct
     ctx.verified({ result: 'FILE_VERIFIED', ...(ctx.beforeEffect && { relative: path.basename(directory) + '/' + name }), bytes: data.length, sha256: sha(new Uint8Array(data)) })
   }
 }
-export function exportPlan(format: NativeFormat, file: string, enabled: () => boolean): TaskPlan {
+export function exportPlan(format: NativeFormat, file: string, enabled: () => boolean, guard?:(output:string)=>void): TaskPlan {
   const name = 'InkChapter-' + opaque().slice(0, 12)
   let folder = '', stamp = ''
   const target = () => path.join(folder, name, 'document.' + format)
@@ -162,6 +162,7 @@ export function exportPlan(format: NativeFormat, file: string, enabled: () => bo
           ] : [])], canRun: !!folder }),
     async configure(option, index) {
       if (option !== 'directory') return
+      if (guard && index !== 1) throw new Refusal('PERMISSION_DENIED')
       folder = index === 1 ? path.dirname(path.normalize(file)) : await pickFolderNative({ initialDirectory: path.dirname(file), description: '选择导出目录（将在其中新建独立文件夹）' }) ?? ''
       stamp = folder ? identity(folder, true) : ''
     },
@@ -174,8 +175,14 @@ export function exportPlan(format: NativeFormat, file: string, enabled: () => bo
         if (ctx.beforeEffect) await ctx.beforeEffect()
         ctx.check()
         if (identity(folder, true) !== stamp) throw new Refusal('TARGET_UNSAFE')
+        if (guard && !ctx.beforeEffect) throw new Refusal('PERMISSION_DENIED')
+        guard?.(target())
         fs.mkdirSync(path.join(folder, name)); ctx.effect()
-        await exportFile(format, target(), staged(), ctx)
+        const beforeEffect = ctx.beforeEffect
+        await exportFile(format, target(), staged(), guard && beforeEffect ? { ...ctx,
+          beforeEffect: async () => { await beforeEffect(); guard(target()) },
+        } : ctx)
+        guard?.(target())
       } finally { running = false }
     },
   }

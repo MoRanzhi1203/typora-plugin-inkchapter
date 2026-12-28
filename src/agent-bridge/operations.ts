@@ -25,6 +25,13 @@ const large = (patches: Patch[]) => Buffer.byteLength(JSON.stringify(patches)) >
 const flatten = (groups: Patch[][], selected: boolean[]) => groups.filter((_, i) => selected[i]).flat().sort((a, b) => a.start - b.start)
 function prepare(markdown: string, changes: Patch[], ctx: Pick<Context,'replacement' | 'structure' | 'effect' | 'diagnostic' | 'rotation' | 'languageOnly'>, port: SourcePort) {
   if (ctx.replacement) return replacementCandidate(markdown,changes)
+  if (ctx.structure?.capabilityId === 'document.properties') {
+    const next = ctx.effect?.properties?.next, p = changes[0]
+    if (!next || changes.length !== 1 || p.start > p.end || p.end > markdown.length ||
+        markdown.slice(p.start,p.end) !== p.before || markdown.slice(0,p.start)+p.after+markdown.slice(p.end) !== next ||
+        !ctx.effect?.current()) throw new Refusal('PROTECTED_SOURCE')
+    return {next,hash:createHash('sha256').update(JSON.stringify([markdown,next,ctx.effect.proof])).digest('hex')}
+  }
   const claims = isObjectWrite(ctx.structure?.capabilityId) && ctx.effect?.adoptions
   const caption = nameOwner(ctx.structure?.capabilityId) && ctx.effect?.caption
   const ledger = ctx.structure?.capabilityId === 'heading.reconcile' && ctx.effect?.ledger
@@ -182,7 +189,7 @@ export class Operations {
       if (args.capabilityId === 'heading.reconcile' && (!ledger || action?.patches.length)) throw new Refusal('STALE_PLAN')
       const numbered = isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || naming || !!ledger
       if (naming && (!effect?.caption || action?.patches.length)) throw new Refusal('STALE_PLAN')
-      if (action && (numbered || imageOwner(args.capabilityId))) {
+      if (action && (numbered || args.capabilityId === 'document.properties' || imageOwner(args.capabilityId))) {
         if (numbered && !effect?.current()) throw new Refusal('STALE_PLAN')
         if (!action.patches.length && !(ledger && (ledger.added || ledger.updated || ledger.removed)) && !effect?.adoptions?.length && effect?.caption?.before === effect?.caption?.after) return { status: 'UNCHANGED', docId: args.docId, version: args.version,
           capabilityId: args.capabilityId, schemaVersion: args.schemaVersion, generation: args.generation,
@@ -297,13 +304,15 @@ export class Operations {
       op.status = 'APPROVED'
       this.record(delegated ? 'delegated' : 'approve', 'OK')
       op.status = 'APPLYING'
-      this.grant.commit(lease, draft.next, (original, next) => {
+      const write = () => this.grant.commit(lease, draft.next, (original, next) => {
         if (op.approval !== nonce) return false
         op.approval = undefined
         if (ctx.structure && this.port.actions?.generation !== ctx.structure.generation || ctx.effect && !ctx.effect.current()) return false
         return connected() && op === this.active && revision === op.revision && op.expiresAt > this.now() &&
           original === lease && next === draft.next && op.hash === draft.hash && this.port.writer!.baseline(lease) === ctx.baseline
       }, delegated, ctx.rotation, ctx.languageOnly ? changes : undefined, ctx.effect?.body)
+      if (ctx.structure?.capabilityId === 'document.properties') ctx.effect!.properties!.apply(write)
+      else write()
       if (op.approval) throw new Refusal('APPROVAL_REQUIRED')
       let reason: Code | undefined
       if (ctx.effect) {

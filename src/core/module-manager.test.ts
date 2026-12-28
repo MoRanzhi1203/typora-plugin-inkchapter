@@ -23,7 +23,9 @@ function combination(selected: string[], disabled: string[] = []) {
 it('distinguishes installed, disabled, missing and optional providers in the shipped catalog', () => {
   const { query, runtime } = combination(['agent-bridge','repair'],['check'])
   expect(query('catalog',{}).items).toHaveLength(catalog.length)
-  expect(query('state',{ id: 'repair' })).toMatchObject({ runtime: 'blocked', installed: true, state: 'INSTALLED_DISABLED' })
+  expect(query('state',{ id: 'repair' })).toMatchObject({ runtime: 'blocked', installed: true, state: 'INSTALLED_DISABLED',
+    kind:'optional', recovery:'ENABLE_DEPENDENCIES', probe:'runtime' })
+  expect(query('state',{id:'source-safety'})).toMatchObject({kind:'infrastructure',recovery:'NONE'})
   expect(query('state',{ id: 'headings' })).toMatchObject({ state: 'AVAILABLE', installed: false })
   expect(query('dependencies',{ id: 'check' })).toMatchObject({
     required: [], optional: ['headings', 'figure-caption', 'table-caption', 'code-caption'],
@@ -63,6 +65,14 @@ it('does not equate full packaging with a successful activation or an independen
   expect(JSON.stringify(manager.list())).not.toContain('private detail')
 })
 
+it('reports restart-required runtime state without treating it as an active busy module', () => {
+  const runtime = { state: (id: string) => id === 'agent-bridge' ? 'restart' : 'installed' } as unknown as ModuleRuntime
+  const manager = new ModuleManager(catalog,new CapabilityRegistry(),{ runtime },'1',host)
+  expect(manager.plan('agent-bridge',false)).toMatchObject({
+    reason: 'RESTART_REQUIRED', restartRequired: true, busy: [],
+  })
+})
+
 function reloadFixture(failure: 'none' | 'once' | 'always' | 'cleanup') {
   const actions = new CapabilityRegistry(), order = resolveModules(catalog,['png','pdf'],'1',host)
   const runtime = new ModuleRuntime(order,actions), log:string[] = [], signals:AbortSignal[] = []
@@ -96,11 +106,15 @@ it('rebuilds in forward order only after all old scopes are released and refuses
   expect(run).toThrow('STALE_PLAN')
 })
 it.each(['once','always','cleanup'] as const)('does not certify a failed reload: %s', failure => {
-  const {runtime,log,run} = reloadFixture(failure)
+  const {runtime,manager,log,run} = reloadFixture(failure)
   expect(run).toThrow(failure === 'once' ? 'probe' : 'MODULE_RECOVERY_REQUIRED')
   if (failure === 'cleanup') expect(log).toEqual(['-png','-pdf'])
   if (failure === 'once') expect(runtime.order.map(m => runtime.state(m.id))).toEqual(['active','active','active'])
-  else expect(() => runtime.toggle('png',true)).toThrow()
+  else {
+    expect(() => runtime.toggle('png',true)).toThrow()
+    expect(manager.state('pdf').recovery).toBe('RESTART_REQUIRED')
+    expect(manager.plan('png',true)).toMatchObject({reason:'RESTART_REQUIRED',restartRequired:true})
+  }
 })
 it('restores stopped scopes on mid-transition revocation without stopping additional dependents', () => {
   const {log,run} = reloadFixture('none')

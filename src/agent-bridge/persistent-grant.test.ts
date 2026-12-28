@@ -22,6 +22,65 @@ async function fixture(run:(base:string,file:string)=>Promise<void>) {
   }
 }
 describe('direct client policy',()=>{
+  const ttl = 15*60000
+  async function renewable(base:string,file:string,mode:'auto-when-safe'|'manual'|null='auto-when-safe',direct=true,issued=100) {
+    const key=signer(),store=new ClientTrust(base,fake),a=signedSession(file,store,key)
+    const label='codex-mcp-client', hello={host:opaque(),instance:opaque(),challenge:opaque(),label,version:'1.0',profile:'codex'}
+    const fingerprint=verifyInstance(hello,key(hello))!
+    const task=new TaskGrant({client:{id:'codex',label,version:'1.0'},fingerprint},a.live,'document',
+      {preset:'operate',choice:'save',permissions:[],directories:{},selected:[]},mode ? untilRevoked : issued+86400000,mode ?? undefined)
+    const receipt=await store.save(fingerprint,task.serialize(issued),()=>true)
+    const p=a.pair({direct,label})
+    await vi.waitFor(()=>expect(p.reply()?.token).toBeTruthy())
+    const {token,expiresAt,renewable}=p.reply()
+    return {...a,p,store,receipt,token,expiresAt,renewable,renew:()=>p.send({kind:'renew',token})}
+  }
+  it('renews the same persistent direct session and retains the original edit lease',async()=>fixture(async(base,file)=>{
+    const a=await renewable(base,file)
+    a.source.inputRevision=()=>0
+    expect(a.renewable).toBe(true)
+    expect(a.expiresAt).toBe(100+ttl)
+    const session=a.sessions.list()[0].session
+    const doc=a.p.call('get_active_document',a.token).data
+    a.advance(ttl-10000)
+    a.p.call('get_edit_state',a.token,{method:'acquire',docId:doc.id,version:doc.version})
+    await vi.waitFor(()=>expect(a.p.reply()?.data?.ownerEpoch).toBeTruthy())
+    expect(a.p.reply().data.leaseUntil).toBe(a.expiresAt)
+    expect(a.renew().error.code).toBe('TASK_BUSY')
+    expect(a.sessions.list()[0].expires).toBe(a.expiresAt)
+    const ownerEpoch=a.p.call('get_edit_state',a.token).data.ownerEpoch
+    expect(a.p.call('get_edit_state',a.token,{method:'release',ownerEpoch}).ok).toBe(true)
+    const reply=a.renew()
+    expect(reply).toMatchObject({ok:true,expiresAt:100+2*ttl-10000,renewable:true})
+    a.advance(10000)
+    a.sessions.tick()
+    expect(a.sessions.list()[0]).toMatchObject({session,expires:reply.expiresAt})
+    expect(a.p.call('get_active_document',a.token).data).toMatchObject({id:doc.id,version:doc.version})
+    a.p.call('get_edit_state',a.token,{method:'acquire',docId:doc.id,version:doc.version})
+    await vi.waitFor(()=>expect(a.p.reply()?.data?.leaseUntil).toBe(a.expiresAt+30000))
+    a.advance(30000)
+    a.sessions.tick()
+    expect(a.sessions.editing.busy).toBe(false)
+    expect(a.p.call('get_active_document',a.token).ok).toBe(true)
+  }))
+  it.each(['inactive','revoked','changed document','wrong token','manual pairing'] as const)('refuses renewal after %s',async event=>fixture(async(base,file)=>{
+    const manual=event==='manual pairing', a=await renewable(base,file,manual ? null : 'auto-when-safe',!manual)
+    if (event==='inactive') a.advance(ttl)
+    if (event==='revoked') expect(a.store.revoke(a.receipt)).toBe(true)
+    if (event==='changed document') a.live.generation++
+    const reply=event==='wrong token' ? a.p.send({kind:'renew',token:opaque()+opaque()}) : a.renew()
+    expect(reply.error.code).toBe(manual?'PERMISSION_DENIED':event==='inactive'?'TIMEOUT':event==='wrong token'?'AUTH_REQUIRED':'DOC_NOT_AUTHORIZED')
+    expect(a.sessions.list()).toHaveLength(manual?1:0)
+    if (manual) expect(a.sessions.list()[0].expires).toBe(100+ttl)
+  }))
+  it('caps renewal at the original saved task deadline and reclaims the idle connection',async()=>fixture(async(base,file)=>{
+    const expiry=100+ttl+30000, a=await renewable(base,file,null,true,expiry-86400000)
+    a.advance(ttl-10000)
+    expect(a.renew()).toMatchObject({ok:true,expiresAt:expiry,renewable:false})
+    a.advance(40000)
+    a.sessions.tick()
+    expect(a.sessions.list()).toHaveLength(0)
+  }))
   it.runIf(process.platform==='win32')('reopens reviewed Windows paths from the lowercase editor binding',async()=>fixture(async(base,file)=>{
     const peer={client:{id:'codex',label:'',version:''},fingerprint:opaque()+opaque()}
     const reviewed=path.join(base,'Reviewed.md')

@@ -15,6 +15,7 @@ import * as fs from 'fs/promises'
 import { constants, createReadStream } from 'fs'
 import { createHash } from 'crypto'
 import * as path from 'path'
+import { migrationPathExists } from './migration-path-exists'
 import {
   buildAssetLocationKey,
   buildLocationId,
@@ -427,11 +428,11 @@ export class ImageAssetIndex {
 
   private async readIndexText(): Promise<string | null> {
     try {
-      if (!(await fs.lstat(this.indexPath)).isFile()) throw Error('invalid image index path')
+      if (!await migrationPathExists(this.indexPath)) return null
       return await fs.readFile(this.indexPath, 'utf8')
     } catch (error) {
       const code = (error as NodeJS.ErrnoException | null)?.code
-      if (code === 'ENOENT') return null
+      if (code === 'ENOENT' && !await migrationPathExists(this.indexPath)) return null
       throw new ImageIndexError(
         `index read failed: ${error instanceof Error ? error.message : String(error)}`,
         'INDEX_READ_FAILED',

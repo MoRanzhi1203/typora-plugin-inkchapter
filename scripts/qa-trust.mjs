@@ -1,5 +1,6 @@
 // Independent desktop installer only. No request can supply an approval or an installation path.
-import { execFileSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
+import { reviewResponse } from '../tools/inkchapter-broker/review-result.mjs'
 import { createRequire } from 'node:module'
 import { existsSync,unlinkSync,writeFileSync } from 'node:fs'
 import path from 'node:path'
@@ -39,8 +40,8 @@ function reviewCards(plans,cards) {
   const ui=path.join(root,'artifacts','agent-review','InkChapterReview.exe')
   identity(ui,false,root)
   // WinExe has no console. SW_HIDE here also hides its only consent window.
-  const answer=execFileSync(ui,[],{input:JSON.stringify(cards),encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
-  return selection(plans,JSON.parse(answer))
+  const result=spawnSync(ui,[],{input:JSON.stringify(cards),encoding:'utf8',windowsHide:false,timeout:300000,maxBuffer:2048,stdio:['pipe','pipe','ignore']})
+  return reviewResponse(result,output=>selection(plans,JSON.parse(output)))
 }
 
 // One decision for a common protected source, never a client or deployment grant.

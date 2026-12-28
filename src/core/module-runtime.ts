@@ -101,6 +101,7 @@ export class ModuleRuntime {
   private closing = false
   private changing = false
   private cleanupFailed = false
+  get restartRequired() { return this.cleanupFailed }
   private readonly listeners = new Set<() => void>()
 
   subscribe(listener: () => void) {

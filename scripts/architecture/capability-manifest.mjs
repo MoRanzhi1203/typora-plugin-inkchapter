@@ -86,6 +86,7 @@ const compiled = await build({ stdin: { contents: [
   "import { imageListActions } from './src/modules/image-list-actions'",
   "import { imageEditAction } from './src/modules/image-actions'",
   "import { outlineActions } from './src/modules/outline-actions'",
+  "import { documentPropertyActions } from './src/modules/document-property-actions'",
   "import { headingActions } from './src/modules/heading-source-actions'",
   "import { captionActions } from './src/modules/numbering-actions'",
   "import { navigationActions } from './src/modules/navigation-actions'",
@@ -93,7 +94,7 @@ const compiled = await build({ stdin: { contents: [
   "const absent = () => undefined",
   "const navigation = navigationActions(absent)",
   "export const navigationIds = navigation.map(a => a.contract.id)",
-  "const facts = [...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const facts = [...documentPropertyActions({},absent), ...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false,
   // The data URL has no filesystem base for bundled CommonJS dependencies (yaml).
@@ -423,7 +424,9 @@ const actions = inventory.map(row => {
     binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,caption.names'
   const navigationWrite = structureIds.includes(id) && row.moduleId === 'navigation' && navigationIds.includes(id) &&
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
-  const callable = !!library || (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
+  const properties = id === 'document.properties' && row.moduleId === 'source-safety' && binding?.effect === 'buffer-write' &&
+    binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,document.properties'
+  const callable = properties || !!library || (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
   const status = callable ? ['tabs.close','file.reveal','image.copy','image.copy-inline','runtime.snapshot','runtime.copy','file.copy-path','document.selection','code.copy','heading.copy','outline.inspect','outline.dump'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
   const outline = id.startsWith('outline.') && row.moduleId === 'headings' && binding
@@ -431,7 +434,8 @@ const actions = inventory.map(row => {
   if (fileRead) ensure(row.moduleId === 'navigation' && navigationIds.includes(id) && binding?.effect === 'read' &&
     binding.permissions.join() === (id === 'file.copy-path' ? 'document.read,file.path' : 'file.transfer-status'),'Missing file read contract: ' + id)
   const tests = id === 'document.show-properties' ? ['src/heading-numbering/typography-control.test.ts']
-    : id === 'document.properties' || id === 'document.retire-layout'
+    : properties || id === 'document.properties-read' ? ['src/agent-bridge/document-properties.test.ts','src/modules/document-properties-session.test.ts']
+    : id === 'document.retire-layout'
     ? ['src/heading-numbering/document-properties.test.ts','src/modules/document-properties-session.test.ts','src/main-save.test.ts']
     : local ? ['scripts/verify-module-installation.mjs','scripts/verify-developer.mjs',
     ...(switching ? ['src/agent-bridge/operations.test.ts','src/core/module-manager.test.ts'] : ['scripts/verify-installation-grant.mjs'])] : tabs ? ['src/agent-bridge/document-tabs.test.ts','src/agent-bridge/persistent-grant.test.ts','src/document-utilities/document-view-context-menu.test.ts'] : reveal ? ['src/agent-bridge/current-file-reveal.test.ts'] : fileRead ? ['src/agent-bridge/operations.test.ts','src/document-utilities/document-view-context.test.ts'] : outline ? ['src/modules/outline-actions.test.ts','src/agent-bridge/operations.test.ts'] : copy ? ['src/agent-bridge/operations.test.ts','src/agent-bridge/export.test.ts'] : id === 'section.locate' || id === 'section.fold' ? ['src/agent-bridge/operations.test.ts'] : id === 'diagnostic.panel' ? ['src/modules/diagnostic-actions.test.ts','src/agent-bridge/operations.test.ts'] : id === 'diagnostic.locate' ? ['src/agent-bridge/operations.test.ts'] : captionName ? ['src/heading-numbering/caption-store.test.ts','src/agent-bridge/operations.test.ts'] : objectWrite ? ['src/heading-numbering/object-number-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : imageList ? ['src/modules/image-list-actions.test.ts','src/agent-bridge/operations.test.ts'] : imageWrite ? ['src/modules/image-actions.test.ts','src/agent-bridge/operations.test.ts'] : ledger || headingWrite ? ['src/heading-numbering/numbering-persistence-service.test.ts','src/agent-bridge/operations.test.ts'] : numbering || methods || formats ? [headingRule || methods || formats ? 'src/modules/heading-rules.test.ts' : 'src/modules/object-rules.test.ts','src/agent-bridge/operations.test.ts'] : settings ? ['src/settings/ui-configuration.test.ts','src/agent-bridge/operations.test.ts'] : binding?.effect === 'buffer-write' ? ['src/agent-bridge/operations.test.ts'] : route?.tests ?? (id === 'document.selection' ? ['src/modules/document-selection.test.ts']

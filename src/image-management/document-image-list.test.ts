@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from 'vitest'
-import { buildImageReferencePanel } from './document-image-list'
+import { buildImageReferencePanel, type ImagePanelPreferences } from './document-image-list'
 import { parseMarkdownImageReferences } from './image-asset-model'
 
-function fixture(locked = false, write?: HTMLElement) {
+function fixture(locked = false, write?: HTMLElement, signal?: AbortSignal) {
   const lease = {key: 'D:/文档/样本.md', editor:{},renderer:'test',revision:1,generation:1,
     markdown:'![第一](same.png)\n\n![第二](same.png)\n\n![远程](https://example.invalid/x.png)'}
   const current = vi.fn(() => true)
@@ -13,12 +13,57 @@ function fixture(locked = false, write?: HTMLElement) {
   const cancel = vi.fn()
   const offline = vi.fn(async () => {})
   const receive = vi.fn(async () => {})
-  const root = buildImageReferencePanel({lease, locked, current, copyImage, copyText, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
+  const root = buildImageReferencePanel({lease, locked, current, signal, copyImage, copyText, convert, receive, offline, pin:vi.fn(), share:vi.fn(),
     package:vi.fn(), projectMigration:vi.fn(async () => undefined), cancel})
   document.body.replaceChildren(...(write ? [write, root] : [root]))
   const click = (label: string) => Array.from(root.querySelectorAll('button')).find(b => b.textContent === label)!.click()
   return {root, click, current, copyImage, copyText, convert, lease, receive, offline, cancel}
 }
+
+it('retains save choices and view controls after conversion rebuilds the image panel', async () => {
+  const preferences: ImagePanelPreferences = {}
+  const project = 'D:/doc/assets', library = 'D:/doc/library'
+  const first = {key:'D:/doc/demo.md', editor:{}, renderer:'test', revision:1, generation:1,
+    markdown:'![标本](data:image/png;base64,AQID)'}
+  const next = {...first, revision:2, markdown:'![标本](file:///D:/doc/library/b.png)'}
+  const noop = vi.fn(async () => undefined)
+  const copyResources = vi.fn(async () => undefined)
+  const input = {locked:false, project, library, copyResources, current:()=>true, copyImage:vi.fn(), share:noop,
+    receive:noop, offline:noop, pin:noop, package:vi.fn(), projectMigration:noop, cancel:vi.fn()}
+  let replacement: HTMLElement | undefined
+  const original = buildImageReferencePanel({...input, lease:first, preferences, convert:async () => {
+    replacement = buildImageReferencePanel({...input, lease:next, preferences, convert:noop})
+    original.replaceWith(replacement)
+  }})
+  document.body.replaceChildren(original)
+  const location = (root: HTMLElement, key: string) => root.querySelector<HTMLInputElement>('.ic-image-save input[value='+key+']')!
+  const change = (el: HTMLInputElement | HTMLSelectElement, value: string, event = 'change') => {
+    el.value = value
+    el.dispatchEvent(new Event(event))
+  }
+  location(original,'gallery').click()
+  change(original.querySelector('input[type=search]')!, '标本', 'input')
+  change(original.querySelector('select[aria-label=图片格式]')!, 'png')
+  change(original.querySelector('select[aria-label=排序]')!, '名称')
+  change(original.querySelector('select[aria-label=分享内容来源]')!, 'disk')
+  original.querySelector<HTMLInputElement>('.ic-image-rows input')!.click()
+  original.querySelector<HTMLButtonElement>('[data-action=migrate]')!.click()
+  expect(replacement).toBeDefined()
+  const rebuilt = replacement!
+  expect(location(rebuilt,'gallery').checked).toBe(true)
+  expect(location(rebuilt,'project').checked).toBe(true)
+  expect(location(rebuilt,'cloud').checked).toBe(false)
+  expect(rebuilt.querySelector<HTMLInputElement>('input[type=search]')?.value).toBe('标本')
+  expect(rebuilt.querySelector<HTMLSelectElement>('select[aria-label=图片格式]')?.value).toBe('png')
+  expect(rebuilt.querySelector<HTMLSelectElement>('select[aria-label=排序]')?.value).toBe('名称')
+  expect(rebuilt.querySelector<HTMLSelectElement>('select[aria-label=分享内容来源]')?.value).toBe('disk')
+  expect(rebuilt.querySelector<HTMLInputElement>('.ic-image-rows input')?.checked).toBe(false)
+  expect(rebuilt.querySelector<HTMLButtonElement>('[data-action=migrate]')?.dataset.hint).toBe('已是目标')
+  Array.from(rebuilt.querySelectorAll('button')).find(b => b.textContent === '保存副本')!.click()
+  expect(copyResources).toHaveBeenCalledWith(['project','gallery'],
+    [expect.objectContaining({rawDestination:'file:///D:/doc/library/b.png'})], expect.any(Function), undefined)
+  await Promise.resolve()
+})
 
 it('draws visible remote thumbnails from the matching editor image without making a second request', () => {
   const url = 'https://example.invalid/x.png'
@@ -29,12 +74,16 @@ it('draws visible remote thumbnails from the matching editor image without makin
   const ctx = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({drawImage} as unknown as CanvasRenderingContext2D)
   let notify: IntersectionObserverCallback | undefined
   const observe = vi.fn()
+  const disconnect = vi.fn()
   vi.stubGlobal('IntersectionObserver', class {
     constructor(callback: IntersectionObserverCallback) { notify = callback }
     observe = observe
+    disconnect = disconnect
   })
   try {
-    const { root, current } = fixture(false, document.getElementById('write')!)
+    const lifetime = new AbortController()
+    const remove = vi.spyOn(img, 'removeEventListener')
+    const { root, current } = fixture(false, document.getElementById('write')!, lifetime.signal)
     const row = root.querySelectorAll('.ic-image-locate')[2]
     const visible = (isIntersecting: boolean) => notify!([{target:row, isIntersecting} as IntersectionObserverEntry], {} as IntersectionObserver)
     expect(observe).toHaveBeenCalledWith(row)
@@ -61,6 +110,16 @@ it('draws visible remote thumbnails from the matching editor image without makin
     current.mockReturnValue(false)
     img.dispatchEvent(new Event('load'))
     expect(drawImage).toHaveBeenCalledTimes(2)
+    current.mockReturnValue(true)
+    remove.mockClear()
+    lifetime.abort()
+    expect(disconnect).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledWith('load', expect.any(Function))
+    expect(remove).toHaveBeenCalledWith('error', expect.any(Function))
+    visible(true)
+    img.dispatchEvent(new Event('load'))
+    expect(drawImage).toHaveBeenCalledTimes(2)
+    expect(row.querySelector('canvas')).toBeNull()
   } finally {
     ctx.mockRestore()
     vi.unstubAllGlobals()

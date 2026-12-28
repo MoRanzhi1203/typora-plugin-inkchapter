@@ -98,6 +98,7 @@ export function agentWriter(source: SourceSession, refresh?: () => void, inputBl
     },
     history: nativeCursor(api) && {
       snapshot: () => nativeCursor(api),
+      witnessed: command => source.witnessedAgentReload(command),
       apply(lease,direction,expected,current,matches) {
         writer.baseline(lease)
         if (!source.delegated || !current()) throw new Refusal('DOCUMENT_LOCKED')

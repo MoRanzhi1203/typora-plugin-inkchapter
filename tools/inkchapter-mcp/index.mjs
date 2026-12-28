@@ -1,10 +1,12 @@
 import { launchApproved } from './isolated.mjs'
+import { projectTasks,taskTool,validateTask } from './project-task.mjs'
 import { identify } from '../../src/agent-bridge/agents.ts'
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js'
 import { spawn,execFile } from 'node:child_process'
 import { promisify } from 'node:util'
+import { setTimeout as waitForDelay } from 'node:timers/promises'
 import { readVerified } from '../../src/agent-bridge/local-target.ts'
 import { instanceDigest,verifyInstance } from '../../src/agent-bridge/instance-proof.ts'
 import { randomBytes } from 'node:crypto'
@@ -17,7 +19,8 @@ import { connectorTools,validConnector,connectorVersion, protocol, tools, defini
 const server = new Server({ name: 'inkchapter', version: connectorVersion }, { capabilities: { tools: {} } })
 const { routes,profile,instance,discover } = windowConfig(process.argv.slice(2))
 const random = () => randomBytes(16).toString('hex')
-const windows = new WindowRouting(routes,random,probe)
+const windows = new WindowRouting(routes,random,probe,discover)
+const projects=projectTasks(server,windows,disconnect,connect,rpc,profile)
 const descriptions = [
   'Check connectivity. Direct: pass requested:[{permission}] for one read-only preflight. Collect error.missing once; target checks still apply.',
   'Get the authorized document id and version. Direct clients resume their existing trust.',
@@ -180,15 +183,16 @@ server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: tools.map((name
     ' For an assigned action include both workerId and assignmentId from the claim; never reuse an earlier intent.' : ''), inputSchema: definitions[name], annotations: { readOnlyHint: name !== 'inkchapter_get_edit_state' && !['inkchapter_close_tabs','inkchapter_reveal_file','inkchapter_open_document','inkchapter_create_document','inkchapter_save_document_as','inkchapter_change_paragraph_indent','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_restore_recovery','inkchapter_keep_recovery','inkchapter_merge_recovery','inkchapter_export_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow','inkchapter_cancel_workflow'].includes(name) && name !== 'inkchapter_change_template' && name !== 'inkchapter_change_settings' && name !== 'inkchapter_apply_modules' && name !== 'inkchapter_save_document' && name !== 'inkchapter_execute_operation' && name !== 'inkchapter_invoke_action' && !name.endsWith('_assignment') && (!(name in tasks) || ['inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_get_task_status','inkchapter_plan_image_download','inkchapter_plan_document_image_download','inkchapter_plan_image_localization','inkchapter_plan_web_image_download','inkchapter_plan_web_image_localization','inkchapter_plan_batch_image_download','inkchapter_plan_image_upload','inkchapter_plan_batch_image_upload','inkchapter_plan_dual_links','inkchapter_plan_offline_pin','inkchapter_plan_offline_copy','inkchapter_plan_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_plan_uploader','inkchapter_plan_project_migrate','inkchapter_plan_project_rollback','inkchapter_plan_project_cleanup','inkchapter_plan_image_package','inkchapter_plan_image_receive','inkchapter_plan_repository_create','inkchapter_plan_repository_update','inkchapter_plan_repository_share','inkchapter_list_repositories','inkchapter_check_repository','inkchapter_list_repository','inkchapter_read_repository_file','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_plan_image_conversion'].includes(name)) && !['inkchapter_request_apply','inkchapter_cancel_operation','inkchapter_propose_edits','inkchapter_propose_replacement','inkchapter_propose_diagnostic_fixes'].includes(name), openWorldHint: name === 'inkchapter_reveal_file' || name === 'inkchapter_dispatch_assignment' || name === 'inkchapter_apply_host_settings' || name in tasks && !['inkchapter_plan_markdown_copy','inkchapter_execute_markdown_copy','inkchapter_inspect_remote_profile','inkchapter_plan_remote_profile','inkchapter_execute_remote_profile','inkchapter_plan_uploader','inkchapter_execute_uploader','inkchapter_plan_project_migrate','inkchapter_execute_project_migrate','inkchapter_plan_project_rollback','inkchapter_execute_project_rollback','inkchapter_plan_project_cleanup','inkchapter_execute_project_cleanup','inkchapter_plan_image_package','inkchapter_export_image_package','inkchapter_plan_image_receive','inkchapter_receive_image_package','inkchapter_inspect_resources','inkchapter_list_image_sources','inkchapter_read_image_source','inkchapter_copy_image','inkchapter_inspect_window_images','inkchapter_cancel_window_images','inkchapter_get_task_status','inkchapter_list_repositories','inkchapter_export_document','inkchapter_inspect_image_storage','inkchapter_list_library','inkchapter_verify_library','inkchapter_plan_image_scope','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_plan_inline_share','inkchapter_plan_image_insert','inkchapter_plan_image_replace','inkchapter_execute_image_placement','inkchapter_create_inline_share','inkchapter_plan_image_conversion','inkchapter_execute_image_conversion'].includes(name), destructiveHint: ['inkchapter_close_tabs','inkchapter_execute_markdown_copy','inkchapter_execute_remote_profile','inkchapter_execute_uploader','inkchapter_execute_project_migrate','inkchapter_execute_project_rollback','inkchapter_execute_project_cleanup','inkchapter_cancel_window_images','inkchapter_create_inline_share','inkchapter_execute_image_placement','inkchapter_execute_image_download','inkchapter_execute_document_image_download','inkchapter_execute_image_localization','inkchapter_execute_web_image_download','inkchapter_execute_web_image_localization','inkchapter_execute_batch_image_download','inkchapter_execute_image_upload','inkchapter_execute_batch_image_upload','inkchapter_execute_dual_links','inkchapter_execute_offline_pin','inkchapter_execute_offline_copy','inkchapter_export_image_package','inkchapter_receive_image_package','inkchapter_create_repository_file','inkchapter_update_repository_file','inkchapter_publish_repository_share','inkchapter_apply_image_scope','inkchapter_index_library','inkchapter_execute_image_conversion','inkchapter_change_paragraph_indent','inkchapter_dispatch_assignment','inkchapter_cancel_dispatch','inkchapter_set_document_lock','inkchapter_change_export_layout','inkchapter_change_typography','inkchapter_change_typography_template','inkchapter_apply_host_settings','inkchapter_runtime_clear','inkchapter_apply_recovery','inkchapter_delete_recovery','inkchapter_clear_bridge_audit','inkchapter_clear_assignment_results','inkchapter_undo_document','inkchapter_redo_document','inkchapter_change_workflow','inkchapter_run_workflow'].includes(name) || name === 'inkchapter_change_template' || name === 'inkchapter_change_settings' || name === 'inkchapter_apply_modules' || name === 'inkchapter_save_document' || name === 'inkchapter_execute_operation' || name === 'inkchapter_invoke_action' || name === 'inkchapter_apply_resource_transfer' || name === 'inkchapter_request_apply' },
 })).filter(({name})=>!discover || !interactiveOnly[name]).concat(Object.entries(connectorTools).map(([name,contract]) => ({
   name,inputSchema:contract.inputSchema,description:name === 'inkchapter_list_windows'
-    ? 'List configured or discovered local windows. Direct mode authenticates saved scopes without a pairing prompt. For multiple slots select one before host calls.'
+    ? 'List configured or discovered local windows without starting a task. Select one before host calls if several are online.'
     : 'Select a configured online window by windowId from list_windows. No focus change. Sessions and grants stay isolated. Check capabilities and refresh document refs after switching. No fallback on failure.',
   annotations:{ readOnlyHint:name === 'inkchapter_list_windows',openWorldHint:false,destructiveHint:false },
-}))) }))
+}))).concat(discover?[taskTool]:[]) }))
 
 let busy = false
 function disconnect(conn, code = 'HOST_OFFLINE') {
   if (!conn || conn.slot.link !== conn) return
   conn.slot.link = undefined
+  if (conn.slot.task?.state==='running') conn.slot.task={state:'failed'}
   conn.token = conn.challenge = undefined
   conn.pending?.reject(code)
   conn.child.stdin.destroy()
@@ -220,13 +224,22 @@ function open(slot) {
 async function rpc(conn, fields, signal) {
   // Long drafts and paged previews can exceed the broker's 16 frames per second.
   // Keep headroom without resending any request or relaxing the broker limit.
+  const abort = () => disconnect(conn, 'CANCELLED')
+  const checkCancelled = () => {
+    if (signal.aborted) abort()
+    if (conn.slot.link !== conn) throw 'CANCELLED'
+  }
+  checkCancelled()
   if (conn.sent.length === 12) {
     const wait = conn.sent.shift() + 1050 - performance.now()
-    if (wait > 0) await new Promise(resolve => setTimeout(resolve,Math.ceil(wait)))
+    if (wait > 0) {
+      try { await waitForDelay(Math.ceil(wait),undefined,{signal}) }
+      catch (error) { if (!signal.aborted) throw error }
+    }
+    checkCancelled()
   }
-  if (conn.slot.link !== conn || signal.aborted) throw 'CANCELLED'
   conn.sent.push(performance.now())
-  const id = random(), abort = () => disconnect(conn, 'CANCELLED')
+  const id = random()
   // Closing may probe native input before every tab until the 30 s plan expires.
   const deadline = fields.kind === 'pair' ? 31000 : fields.tool === 'inkchapter_close_tabs' ? 35000 : fields.tool === 'inkchapter_reveal_file' ? 8000 : 5500
   const timeout = setTimeout(() => disconnect(conn, 'TIMEOUT'), deadline)
@@ -246,19 +259,22 @@ async function rpc(conn, fields, signal) {
     signal.removeEventListener('abort', abort)
   })
 }
-async function connect(slot,signal) {
+async function connect(slot,signal,probeOnly=false) {
   if (slot.link && Date.now() >= (slot.link.expiresAt ?? (slot.link.token ? Infinity : slot.link.started + 25000))) disconnect(slot.link)
+  if (slot.task && !['running','pending','reconnecting'].includes(slot.task.state)) throw 'DOC_NOT_AUTHORIZED'
+  if (slot.task?.state==='running' && !slot.link) throw 'AUTH_REQUIRED'
   const conn = slot.link ?? open(slot)
   if (conn.seq === 0) {
     const label = (server.getClientVersion()?.name || 'MCP').replace(/[^\w .-]/g, '_').slice(0, 48)
     const version = String(server.getClientVersion()?.version ?? '').replace(/[^a-zA-Z0-9.+_-]/g, '_').slice(0, 40)
-    const hello = await rpc(conn, { kind: 'hello', label, version, profile, instance }, signal)
+    const project=slot.task?.context
+    const hello = await rpc(conn, { kind: 'hello', label, version, profile, instance, project }, signal)
     if (hello.protocol !== protocol || !idPattern.test(hello.challenge)) throw 'PROTOCOL_UNSUPPORTED'
     conn.challenge = hello.challenge
     if (instance) {
       try {
         if (hello.proof!=='instance-v1') throw Error()
-        const digest = instanceDigest({host:slot.route,challenge:hello.challenge,instance,label,version,profile})
+        const digest = instanceDigest({host:slot.route,challenge:hello.challenge,instance,label,version,profile,project})
         const {stdout:proof} = await promisify(execFile)(join(__dirname,'InkChapterBroker.exe'),['prove',instance,digest],
           {windowsHide:true,timeout:4500,maxBuffer:512,encoding:'utf8',signal})
         const reply = await rpc(conn,{kind:'authenticate',proof},signal)
@@ -267,7 +283,7 @@ async function connect(slot,signal) {
       } catch { disconnect(conn,'AUTH_REQUIRED'); throw 'AUTH_REQUIRED' }
     }
   }
-  if (discover && !conn.token) {
+  if (discover && !conn.token && !probeOnly) {
     const pair=await rpc(conn,{kind:'resume',challenge:conn.challenge},signal)
     if (!/^[a-f0-9]{64}$/.test(pair.token) || !Number.isSafeInteger(pair.expiresAt) || pair.expiresAt<=Date.now()) {
       disconnect(conn)
@@ -276,12 +292,28 @@ async function connect(slot,signal) {
     conn.challenge=undefined
     conn.token=pair.token
     conn.expiresAt=pair.expiresAt
+    conn.renewable=pair.renewable===true
   }
   return conn
 }
+async function renew(conn,signal) {
+  if (!conn.renewable || conn.expiresAt-Date.now()>60000) return
+  const reply = await rpc(conn,{kind:'renew',token:conn.token},signal)
+  if (reply.ok !== true) {
+    const code = reply.error?.code
+    if (code === 'TASK_BUSY') return
+    throw code || 'INTERNAL_ERROR'
+  }
+  if (!Number.isSafeInteger(reply.expiresAt) || reply.expiresAt < conn.expiresAt || reply.expiresAt<=Date.now() ||
+      typeof reply.renewable !== 'boolean') throw 'PROTOCOL_UNSUPPORTED'
+  conn.expiresAt=reply.expiresAt
+  conn.renewable=reply.renewable
+}
 async function probe(slot,signal) {
   try {
-    const conn = await connect(slot,signal)
+    if (slot.task && slot.task.state!=='running') return {paired:false}
+    const conn = await connect(slot,signal,true)
+    await renew(conn,signal)
     const reply = await rpc(conn,{ kind:'call',tool:'inkchapter_get_capabilities',args:{},token:conn.token ?? null },signal)
     if (!reply.ok || reply.data?.protocol !== protocol || reply.data.paired !== !!conn.token) throw 'PROTOCOL_UNSUPPORTED'
     return { paired:!!conn.token }
@@ -296,6 +328,8 @@ async function call(slot,tool,args,signal) {
     if (!/^[a-f0-9]{64}$/.test(pair.token)) throw pair.error?.code || 'AUTH_REQUIRED'
     conn.token = pair.token
   }
+  // A renewal precedes dispatch and never resends a tool request.
+  await renew(conn,signal)
   // Retry only a refused reservation, on this same authenticated pipe and version.
   // Never replay an effect, reconnect to claim a lease, or wait through a user stop.
   const acquire = discover && tool === 'inkchapter_get_edit_state' && args.method === 'acquire'
@@ -390,23 +424,36 @@ async function discoverRoutes(signal,scanStandby) {
 server.setRequestHandler(CallToolRequestSchema, async ({ params }, { signal }) => {
   const args = params.arguments ?? {}
   const routing = validConnector(params.name,args)
-  if (!routing && !valid(params.name, args)) return content(failure(random(), 'INVALID_REQUEST'))
+  const control=discover && params.name===taskTool.name
+  if (control?!validateTask(args):!routing && !valid(params.name, args)) return content(failure(random(), 'INVALID_REQUEST'))
   if (busy) return content(failure(random(), 'LIMIT_EXCEEDED'))
   busy = true
   let slot
   try {
+    const snapshot=discover && (control || windows.slots.some(s=>s.task)) ? await projects.inspect(params._meta,signal,control && args.method==='status') : undefined
+    if (control && args.method==='status') {
+      try {slot=windows.current()} catch { /* status also works without a running host */ }
+      return content({ok:true,requestId:random(),data:projects.status(snapshot,slot)})
+    }
+    if (control && ['cancel','complete','fail'].includes(args.method)) {
+      slot=windows.current()
+      return content({ok:true,requestId:random(),data:await projects.control(slot,args,snapshot,signal)})
+    }
     if (discover) {
       // Routes are hints. LocalPipe verifies the server image and the host verifies the signed instance.
       windows.refresh(await discoverRoutes(signal,!windows.slots.length || params.name==='inkchapter_list_windows'),slot=>disconnect(slot.link))
+      if (snapshot && !projects.current(snapshot)) throw 'DOC_NOT_AUTHORIZED'
     }
     if (routing) {
       const data = params.name === 'inkchapter_list_windows' ? await windows.list(signal) : await windows.select(args.windowId,signal)
       return content({ ok:true,requestId:random(),data })
     }
     slot = windows.current()
+    if (control) return content({ok:true,requestId:random(),data:await projects.control(slot,args,snapshot,signal)})
     return content(await call(slot,params.name,args,signal))
   } catch (error) {
-    const code = typeof error === 'string' && Object.hasOwn(messages, error) ? error : 'INTERNAL_ERROR'
+    const reason=typeof error==='string'?error:error?.code
+    const code = typeof reason === 'string' && Object.hasOwn(messages, reason) ? reason : 'INTERNAL_ERROR'
     if (['TIMEOUT','AUTH_REQUIRED','PROTOCOL_UNSUPPORTED','DOC_NOT_AUTHORIZED','DOCUMENT_UNBOUND','INTERNAL_ERROR'].includes(code)) disconnect(slot?.link)
     return content(failure(random(), code))
   } finally { busy = false }
@@ -429,7 +476,7 @@ const input = new Transform({ transform(chunk, _, done) {
 } })
 process.stdin.pipe(input)
 const transport = new StdioServerTransport(input, process.stdout, { maxBufferSize: 65536 })
-function stop() { for (const slot of windows.slots) disconnect(slot.link); process.exit(0) }
+function stop() { projects.dispose(); for (const slot of windows.slots) disconnect(slot.link); process.exit(0) }
 process.stdin.once('end', stop)
 process.stdout.once('error', stop)
 process.once('SIGTERM', stop)

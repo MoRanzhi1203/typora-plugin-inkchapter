@@ -42,7 +42,7 @@ const operate = [
 const manage = [
   'printWrite','printManage','typographyWrite','typographyManage','hostWrite','hostCheck','imageDocument','imageFolder','imageGlobal','imageInitialize',
   'imageAdopt','imageLocations','imageAutomation','libraryIndex','profileManage','profileClear','uploaderSwitch','workflowManage','formatDelete',
-  'configWrite','moduleManage','moduleDisconnect',
+  'configWrite','documentProperties','moduleManage','moduleDisconnect',
 ] as const
 const develop = [] as const
 type Item=typeof read[number]|typeof operate[number]|typeof manage[number]|typeof develop[number]

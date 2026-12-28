@@ -1,4 +1,5 @@
 import { reconcileNativeHeadings } from './infrastructure/native-heading-history'
+import { documentPropertyActions } from './modules/document-property-actions'
 import { documentPropertiesDialog } from './modules/document-properties-dialog'
 import { DocumentPropertiesSession } from './modules/document-properties-session'
 import { resolveHeadingChecks } from './settings/independent-controls'
@@ -25,7 +26,8 @@ import { readLocal, bindInlineFiles, imageObjectName, imageInsertionPoint, inlin
 import { figureBindings, firstFigureName } from './image-management/managed-figure'
 import type { FirstFigureName } from './image-management/image-caption'
 import { editImage, imageAt } from './image-management/image-properties'
-import { buildImageReferencePanel, type ImageSelection } from './image-management/document-image-list'
+import { buildImageReferencePanel, type ImagePanelPreferences, type ImageSelection } from './image-management/document-image-list'
+import { DocumentTabState } from './infrastructure/document-binding'
 import { isPathInside, parseMarkdownImageReferences } from './image-management/image-asset-model'
 import { legacyTag } from './heading-numbering/object-number-persistence'
 import { bindNumberedSelection } from './heading-numbering/numbered-selection'
@@ -85,7 +87,7 @@ import { pickFolderNative } from './infrastructure/folder-picker'
 import { pickImageFileNative } from './image-management/image-file-picker'
 import { createImageCacheService } from './image-management/image-cache-service'
 import { ImageOfflineService } from './image-management/image-offline-service'
-import { resolveImageDataPaths } from './image-management/image-data-paths'
+import { bindImageHostDataDirectory, resolveImageDataPaths } from './image-management/image-data-paths'
 import { ImageAssetService } from './image-management/image-asset-service'
 import { ImageTransferTaskStore } from './image-management/image-transfer-task-store'
 import { GallerySelection } from './image-management/gallery-selection'
@@ -711,12 +713,16 @@ export default class extends Plugin<InkChapterSettings> {
 
   private galleryHost(): GalleryHost | undefined {
     const settings = this.imageSettingsForEditor(), assets = this.imageAssetService
-    if (!settings.enabled || !assets) return
     const policy = JSON.stringify(settings), generation = this.source.generation
     const current = () => !this.source.disposed && generation === this.source.generation && assets === this.imageAssetService &&
       policy === JSON.stringify(this.imageSettingsForEditor())
     return {
-      settings, current, assets, index: assets.getIndexPath(), session: this.imageGitHubSession,
+      settings, current, assets, index: assets?.getIndexPath() ?? '', session: this.imageGitHubSession,
+      readLocalConfiguration: async () => {
+        if (!assets || !await this.imageScopeStore?.refreshForTransfer()) throw Error('LIBRARY_CONFIG_READ_FAILED')
+        const paths = resolveImageDataPaths(this.imageDataBaseDir, { settings })
+        if (path.relative(assets.getIndexPath(), paths.assetIndexFile) || !current()) throw Error('SOURCE_CHANGED')
+      },
       confirm: text => window.confirm(text),
       act: async (action, item, cloud, valid) => {
         const transfer = this.captureImageTransfer()
@@ -817,9 +823,8 @@ export default class extends Plugin<InkChapterSettings> {
    * 不能直接当作目录传给 `resolveImageDataPaths`，否则会生成
    * `.../ranzhi.inkchapter.json/image` 这种把文件当目录的非法路径。
    */
-  private get imageDataBaseDir(): string {
-    return path.dirname(this.dataPath)
-  }
+  private readonly readImageDataBaseDir = bindImageHostDataDirectory(() => path.dirname(this.dataPath))
+  private get imageDataBaseDir(): string { return this.readImageDataBaseDir() }
 
   /** 懒创建系统安全凭据存储；失败时返回 null（上传将被阻止）。 */
   private async revokeImageCredential(ref: string) {
@@ -1015,8 +1020,14 @@ export default class extends Plugin<InkChapterSettings> {
 
   /** 原生图片右键菜单「下载并转为本地引用（墨章）」：复用/下载后只改当前引用。 */
   private imagePanelTask?: AbortController
+  private readonly imagePanelPreferences = new DocumentTabState<ImagePanelPreferences>(() => ({}))
   private imageConversion?: AbortController
-  private imageList?: { policy: string; lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
+  private imageList?: { policy: string; lease: SourceLease; refs: ReturnType<typeof parseMarkdownImageReferences>; panel: HTMLElement; lifetime: AbortController; locked: boolean; library: string | null; project: string | null; view: ReturnType<ObjectNumberPersistenceService['getObjectRegistry']> | undefined; missing?: ReadonlySet<string> }
+  private releaseImageList() {
+    const old = this.imageList
+    this.imageList = undefined
+    old?.lifetime.abort()
+  }
   private uploaderPort?:ReturnType<typeof installedUploader>
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
@@ -1034,7 +1045,7 @@ export default class extends Plugin<InkChapterSettings> {
       dismissDialog()
       this.cancelDiagnosticRefresh()
       this.imagePanelTask?.abort()
-      this.imageList = undefined
+      this.releaseImageList()
       this.documentHubAssetKnowledge.clear()
       this.gallerySelection.clear()
       this.imageSettingsTab?.documentChanged()
@@ -1056,6 +1067,7 @@ export default class extends Plugin<InkChapterSettings> {
     },
   })
   private readonly properties = new DocumentPropertiesSession(this.source)
+  private propertyLayers?: Parameters<typeof documentPropertiesDialog>[1]
   private get tasks() { return this.source.tasks }
 
   /** A missing or failing lock authority cannot authorize file or source writes. */
@@ -1119,8 +1131,11 @@ export default class extends Plugin<InkChapterSettings> {
       const view = this.objectNumberingPersistence?.getObjectRegistry(lease.markdown)
       const defaults = imagePolicy(settings), policy = JSON.stringify(defaults)
       if (old && old.policy === policy && old.locked === locked && old.lease === lease && old.library === library && old.project === project && old.view === view) return old.panel
+      const lifetime = new AbortController()
       const panel = buildImageReferencePanel({
+        signal: lifetime.signal,
         lease, refs, locked, view, resources, library, project, policy:defaults,
+        preferences: this.imagePanelPreferences.forActiveEditor(this.app.workspace.activeLeaf, lease.key),
         remote: !!this.imageGitHubSession, recoverLocal: !!this.imageAssetService,
         privateSource: url => !!this.imageGitHubSession?.privateSource(url),
         privateCloud: () => !!this.imageGitHubSession?.privateCloud(this.imageSettingsForEditor()),
@@ -1172,7 +1187,8 @@ export default class extends Plugin<InkChapterSettings> {
         gallery: () => this.openGalleryEntry(),
         projectMigration: () => this.imageProjectMigration?.migrate().then(() => undefined) ?? Promise.resolve(),
       })
-      this.imageList = { lease, refs, panel, locked, library, project, view, policy }
+      this.releaseImageList()
+      this.imageList = { lease, refs, panel, lifetime, locked, library, project, view, policy }
       return panel
     } catch { return }
   }
@@ -2980,7 +2996,7 @@ export default class extends Plugin<InkChapterSettings> {
       const layout = this.exportLayout = new ExportLayout(() => this.source.binding().editorPath ?? '',undefined,this.properties)
       const isTitle = isDocumentTitle
       const typography = this.typographyControl = new TypographyControl(() => this.source.binding().editorPath ?? '', isTitle,this.properties)
-      const properties = documentPropertiesDialog(this.properties,()=>{
+      const layers = this.propertyLayers = ()=>{
         const key = this.activeDocumentKeyForDiagnostics()
         const ui = this.settings.get('ui')
         return { effective:{ images:imagePolicy(this.imageSettingsForEditor()), heading:this.numberingService?.getEffectiveSettings(),
@@ -2989,7 +3005,9 @@ export default class extends Plugin<InkChapterSettings> {
           legacy:()=>({ heading:key ? this.numberingService?.getScopeStore().documentOverrides[key]?.settings : undefined,
             checks:key ? ui?.headingCheckOverrides?.[key] : undefined,
             typography:typography.previousDocument(),export:layout.previousDocument() }) }
-      })
+      }
+      const properties = documentPropertiesDialog(this.properties,layers)
+      this.register(()=>{ this.propertyLayers = undefined })
       this.register(properties.dispose)
       this.registerCommand({id:'inkchapter.document.properties',title:'墨章：文档属性',scope:'editor',callback:()=>{
         try { properties.open() } catch (err) { this.tasks.warning('墨章：无法读取文档属性。'+(err as Error).message) }
@@ -3159,7 +3177,7 @@ export default class extends Plugin<InkChapterSettings> {
         },
         // V5.1 — 文档管理中心图片区：状态方块点击后展示当前文档策略与批量入口。
         documentHub: {
-          releaseImages: () => { this.imagePanelTask?.abort(); this.imageList = undefined },
+          releaseImages: () => { this.imagePanelTask?.abort(); this.releaseImageList() },
           getImageSummary: () => {
             try { return this.buildDocumentHubImageSummary(contentBlockClipboard) } catch { return null }
           },
@@ -4979,7 +4997,7 @@ export default class extends Plugin<InkChapterSettings> {
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     this.register(bindBuiltins(this.actions,catalog,host,{
-      'source-safety': [selectionAction(() => this.source.lease())],
+      'source-safety': [selectionAction(() => this.source.lease()), ...documentPropertyActions(this.properties,()=>this.propertyLayers?.().effective)],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
         active:() => this.app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),vaultRoot),
         bridge:() => this.nativeDragBridge,adapter:() => this.fileTreeDragAdapter,
@@ -5096,7 +5114,7 @@ export default class extends Plugin<InkChapterSettings> {
       let previous = imageSettings
       const invalidate = () => {
         this.gallerySelection.clear()
-        this.imageList = undefined
+        this.releaseImageList()
         if (!this.source.disposed) this.refreshActiveImageScope(true)
       }
       const session = this.imageGitHubSession = credentialStore ? new GitHubImageSession(credentialStore,
@@ -5262,7 +5280,7 @@ export default class extends Plugin<InkChapterSettings> {
         this.imageInsertionController?.notifyEdit()
       }) as never)
       this.register(this.app.workspace.on('active-leaf:change', () => {
-        this.imageList = undefined
+        this.releaseImageList()
         this.gallerySelection.clear()
         this.imageConversion?.abort()
         this.imageInsertionController?.notifyEdit()

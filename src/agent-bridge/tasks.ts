@@ -63,9 +63,9 @@ export interface TaskServices {
   storage?:AssetPorts['storage']
   library?:AssetPorts['library']
   formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean
-  inspect(lease: SourceLease): ResourceFact[]
-  validateImage?(lease: SourceLease, index: number, line: number, signal: AbortSignal): Promise<ImageValidation>
-  plan(args: Args, lease: SourceLease, indices: number[]): TaskPlan
+  inspect(lease: SourceLease,check?:(file:string)=>void): ResourceFact[]
+  validateImage?(lease: SourceLease, index: number, line: number, signal: AbortSignal,check?:(file:string)=>void): Promise<ImageValidation>
+  plan(args: Args, lease: SourceLease, indices: number[], check?:(file:string)=>void): TaskPlan
 }
 export interface ResourceControl {
   check(epoch:string,generation:number,scope?:'remote.profiles'|'host.uploader'|'resource.delete'|'resource.cancel'|'export.create'|'export.overwrite'|'resource.download'|'resource.upload'|'resource.create'|'resource.overwrite'|'resource.share'|'resource.transfer'|'gallery.index'|'image.document'|'image.folder'|'image.global'|'image.locations'|'image.initialize'|'image.adopt'|'image.automation'):void
@@ -140,7 +140,7 @@ export class ResourceTasks {
     this.library?.release()
     if (job && (job.conversion || job.windowImages || job.boundTask || job.project || job.exportCopy || job.placement || job.library?.epoch || job.policy || job.repository?.scope) && !job.committed) this.cancel(job,'EDIT_OWNERSHIP_REQUIRED')
   }
-  private get access() { return permitted(this.grant.permissions, this.port.services!) }
+  private get access() { return permitted(this.grant.permissions, this.port.services!, !!this.grant.checkResource) }
   private receipt(j: Job, offset?: number) {
     if (j.source && j.status === 'SUCCEEDED') {
       this.checkSource(j.source)
@@ -307,7 +307,7 @@ export class ResourceTasks {
     if (tool === 'inkchapter_inspect_resources') {
       const lease = this.grant.snapshot(args)
       if (this.snapshot?.version !== args.version || !this.snapshot) {
-        const rows = this.port.services!.inspect(lease)
+        const rows = this.port.services!.inspect(lease,this.grant.checkResource)
         this.snapshot = { rows, version: args.version!, ids: rows.map(() => opaque()) }
       }
       const { rows, ids } = this.snapshot
@@ -334,6 +334,8 @@ export class ResourceTasks {
     const method = tool === 'inkchapter_list_library' ? 'list' : tool === 'inkchapter_verify_library' ? 'verify' : tool === 'inkchapter_index_library' ? 'index' : undefined
     const generation = this.port.actions?.generation ?? 0
     const documentExport=tool==='inkchapter_export_document' && !!args.ownerEpoch
+    if (this.grant.checkResource && args.format && (!documentExport ||
+        lease.markdown.includes('![') && !this.grant.permissions.includes('resources'))) return denied('PERMISSION_DENIED')
     if (documentExport) {
       if (!this.control || args.conflict!=='reject') return denied('PERMISSION_DENIED')
       this.control.check(args.ownerEpoch!,generation,'export.create')
@@ -344,7 +346,11 @@ export class ResourceTasks {
         if (!this.control) return denied('PERMISSION_DENIED')
         this.control.check(args.ownerEpoch!,generation,'gallery.index')
       }
-      this.library ??= new Gallery(() => this.port.services?.library?.(),this.now)
+      this.library ??= new Gallery(() => {
+        const location=this.port.services?.library?.()
+        if (location) this.grant.checkResource?.(location.root,true)
+        return location
+      },this.now)
     }
     let policy:ReturnType<PolicyTasks['plan']>|undefined
     if (tool.endsWith('_image_scope')) {
@@ -415,10 +421,12 @@ export class ResourceTasks {
     let placement:TaskPlan|undefined
     if (placementTool(tool)) {
       if (!this.control || !access.placement) return denied('PERMISSION_DENIED')
+      if (this.grant.checkResource && indices.some(i => this.snapshot?.rows[i]?.status === 'outside_or_unsafe'))
+        return denied('DOC_NOT_AUTHORIZED')
       if (args.ownerEpoch) this.control.check(args.ownerEpoch,generation)
       this.placement ??= new ImagePlacement(this.now)
       placement = this.placement.plan(args,generation,baseline,this.sources ?? denied('STALE_PLAN'),access.placement.absolute,
-        this.port.services?.placement?.() ?? denied('CAPABILITY_UNAVAILABLE'),indices[0])
+        this.port.services?.placement?.() ?? denied('CAPABILITY_UNAVAILABLE'),indices[0],this.grant.checkResource)
     }
     let local:TaskPlan|undefined
     const copy = tool === 'inkchapter_copy_image'
@@ -436,7 +444,7 @@ export class ResourceTasks {
         ctx.check()
         ctx.verified({ result:'STORAGE_INSPECTED',details })
       },
-    } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices))
+    } : method ? this.library!.plan(args,method,generation) : this.port.services!.plan(args, lease, indices,this.grant.checkResource))
     const j: Job = { ...(direct && { conversion:{ generation:this.port.actions?.generation ?? 0 } }),id: opaque(), client, request, plan, ref: args, baseline, status: args.action ? 'PLANNED' : 'AWAITING_APPROVAL',
       controller: new AbortController(), expires: this.now() + 180000, revision: opaque(), done: 0, total: indices.length || 1, effect: false, outputs: [] }
     if (windowPort) j.windowImages = { generation,epoch:args.ownerEpoch,port:windowPort }

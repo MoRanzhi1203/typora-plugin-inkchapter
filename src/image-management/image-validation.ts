@@ -2,6 +2,11 @@ import { createHash } from 'crypto'
 
 export const single = 8 * 1024 * 1024
 
+export function imageObjectName(image: ReturnType<typeof inspect>, alternate = false) {
+  const extension = image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format
+  return image.hash + (alternate ? '-copy.' : '.') + extension
+}
+
 /** Compare exactly the supplied slices, without copying the underlying files. */
 export function sameBytes(a: Buffer, b: Buffer) {
   return a.equals(new Uint8Array(b.buffer, b.byteOffset, b.byteLength))

@@ -1,5 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { activeMarkdownEditor,resolveDocumentBinding } from './document-binding'
+import { activeMarkdownEditor, DocumentTabState, resolveDocumentBinding } from './document-binding'
+
+describe('DocumentTabState', () => {
+  function makeTab(path: string) {
+    const parent = { children: [] as object[] }
+    const leaf = { viewType: 'core.markdown', state: { path }, containerEl: { isConnected: true }, parent,
+      view: { isEditor: () => true } }
+    parent.children.push(leaf)
+    return leaf
+  }
+
+  it('restores preferences for an open tab after switching and starts fresh on reopen', () => {
+    const sessions = new DocumentTabState(() => ({ search: '' }))
+    const first = makeTab('C:/Notes/A.md')
+    const second = makeTab('C:/Notes/B.md')
+    const a = sessions.forActiveEditor(first, first.state.path)
+    a.search = 'one'
+    first.view.isEditor = () => false
+    const b = sessions.forActiveEditor(second, second.state.path)
+    expect(b.search).toBe('')
+    b.search = 'two'
+    second.view.isEditor = () => false
+    first.view.isEditor = () => true
+    expect(sessions.forActiveEditor(first, 'c:\\notes\\a.md')).toBe(a)
+    first.parent.children = []
+    expect(sessions.forActiveEditor(first, first.state.path)).not.toBe(a)
+    const reopened = makeTab(first.state.path)
+    expect(sessions.forActiveEditor(reopened, reopened.state.path).search).toBe('')
+  })
+
+  it('keeps same-path leaves independent and rejects a mismatched path', () => {
+    const sessions = new DocumentTabState(() => ({ search: '' }))
+    const first = makeTab('C:/Notes/A.md')
+    const second = makeTab(first.state.path)
+    const a = sessions.forActiveEditor(first, first.state.path)
+    a.search = 'one'
+    expect(sessions.forActiveEditor(second, second.state.path).search).toBe('')
+    expect(sessions.forActiveEditor(first, 'C:/Notes/B.md').search).toBe('')
+    expect(sessions.forActiveEditor(first, first.state.path)).toBe(a)
+  })
+})
 
 describe('resolveDocumentBinding', () => {
   it('rejects a retained path after the editor became passive, detached or was replaced by the welcome page',()=>{

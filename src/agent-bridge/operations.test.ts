@@ -1,3 +1,4 @@
+import { Operations } from './operations'
 import { describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, linkSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs'
 import { join, dirname } from 'path'
@@ -1415,6 +1416,19 @@ describe('explicit whole-document replacement', () => {
 })
 
 describe('delegated operation sessions', () => {
+  it('cancels a pending review on remote disconnect', () => {
+    const c = client()
+    c.request()
+    const review = c.review().revision
+    const cancel = vi.spyOn(Operations.prototype, 'cancelPending')
+    try {
+      c.sessions.drop(c.id, 'CANCELLED', true)
+      expect(cancel).toHaveBeenCalledOnce()
+      expect(c.sessions.list()).toEqual([])
+      c.approve(review)
+      expect(c.write).not.toHaveBeenCalled()
+    } finally { cancel.mockRestore() }
+  })
   const plan = (c: ReturnType<typeof client>, before = 'First', after = 'One') => {
     const version = c.call('get_active_document').data.version
     const ref = { ...c.ref, version }
@@ -1498,6 +1512,31 @@ describe('delegated operation sessions', () => {
         mode === 'document' ? 'DOC_NOT_AUTHORIZED' : 'STALE_PLAN')
       if (mode !== 'document' && mode !== 'reclaim') expect(state().mine).toBe(false)
       expect(stack.undo).toHaveBeenCalledTimes(issued ? 1 : 0)
+    }))
+  it.each(['verified','unknown','other-reload','existing'] as const)('never crosses a native prelude on first reload: %s', mode =>
+    nativeHistory(({c,stack,write,state,args})=>{
+      if (mode !== 'existing') { stack.commandStack.length=0; stack.index=-1 }
+      const commit=c.port.writer!.commit
+      let witnessed:unknown
+      c.port.writer!.history!.witnessed=command=>command===witnessed
+      c.port.writer!.commit=(...args)=>{
+        stack.commandStack[++stack.index]=mode === 'other-reload'
+          ? {tag:'reload',undo:[{type:'reload'}],redo:[{type:'reload'}]} : {tag:'native'}
+        commit(...args)
+        if (mode !== 'unknown') witnessed=stack.commandStack[stack.index]
+      }
+      write()
+      if (mode !== 'verified') {
+        expect(state().history.undo).toBeNull()
+        expect(stack.undo).not.toHaveBeenCalled()
+        return
+      }
+      expect(c.call('undo_document',args('undo')).data.status).toBe('BUFFER_VERIFIED')
+      expect(c.live.markdown).toBe(source)
+      expect(stack.index).toBe(0)
+      expect(state().history.undo).toBeNull()
+      expect(c.call('redo_document',args('redo')).data.status).toBe('BUFFER_VERIFIED')
+      expect(stack.index).toBe(1)
     }))
   it('keeps history out of ordinary continuous grants', () => {
     const c = client('operate')

@@ -18,6 +18,45 @@ async function sample(run:(base:string)=>Promise<void>) {
   }
 }
 describe('host-private trust receipts',()=>{
+  it('publishes all three staged direct grants together and revokes one independently',async()=>sample(async base=>{
+    const store=new ClientTrust(base,fake),keys=[fp(),fp(),fp()],batch=store.beginDirectBatch()
+    const payload=JSON.stringify({automation:'manual',permissions:[]})
+    await batch.stage(keys[0],payload,()=>true)
+    await expect(batch.commit(()=>true)).rejects.toThrow()
+    for (const key of keys.slice(1)) await batch.stage(key,payload,()=>true)
+    const reopened=new ClientTrust(base,fake)
+    expect(reopened.list()).toEqual([])
+    for (const key of keys) expect(await reopened.read(key)).toBeUndefined()
+    await batch.commit(()=>true)
+    const grants=await Promise.all(keys.map(key=>reopened.read(key)))
+    expect(grants.map(row=>row?.payload)).toEqual([payload,payload,payload])
+    expect(reopened.list()).toHaveLength(3)
+    const receipt=grants[1]!.receipt
+    expect(reopened.revoke({...receipt,revision:receipt.revision+'stale'})).toBe(false)
+    expect(reopened.revoke(receipt)).toBe(true)
+    expect(await reopened.read(keys[1])).toBeUndefined()
+    for (const index of [0,2]) expect(reopened.active(grants[index]!.receipt)).toBe(true)
+    const folder=path.join(base,'ClientTrust')
+    const bytes=fs.readFileSync(path.join(folder,grants[0]!.receipt.batch!,keys[0]+'.grant'),'utf8')
+    const legacyFiles=fs.readdirSync(folder).filter(name=>/^[a-f0-9]{64}\.grant$/.test(name))
+    expect(legacyFiles).toEqual([])
+    expect(JSON.parse(await fake.unprotect(bytes)).purpose).not.toBe('InkChapter/client-trust/1')
+    fs.writeFileSync(path.join(folder,keys[1]+'.grant'),bytes)
+    await expect(reopened.read(keys[1])).rejects.toThrow()
+  }))
+  it('keeps interrupted direct batches invisible and compensates exact staged files',async()=>sample(async base=>{
+    const vault=new ClientTrust(base,fake),batch=vault.beginDirectBatch(),keys=[fp(),fp(),fp()]
+    const payload=JSON.stringify({automation:'manual',permissions:[]})
+    await expect(batch.stage(fp(),JSON.stringify({automation:'unattended-test'}),()=>true)).rejects.toThrow()
+    for (const key of keys) await batch.stage(key,payload,()=>true)
+    let checks=0
+    await expect(batch.commit(()=>++checks<3)).rejects.toThrow()
+    const reopened=new ClientTrust(base,fake)
+    expect(reopened.list()).toEqual([])
+    for (const key of keys) expect(await reopened.read(key)).toBeUndefined()
+    batch.rollback()
+    expect(fs.readdirSync(path.join(base,'ClientTrust'))).toEqual([])
+  }))
   it('limits patch compatibility to batch QA receipts; legacy short installs remain exact',()=>{
     const version=connectorVersion.replace(/\d+$/,n=>String(Number(n)+1))
     const payload=JSON.stringify({purpose:'inkchapter-qa-installation/1',source:{},clientReceipt:{}})

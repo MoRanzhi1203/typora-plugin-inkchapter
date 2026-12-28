@@ -2,7 +2,9 @@ import * as fs from 'fs'
 import * as path from 'path'
 import { ClientTrust } from './client-trust'
 import { identity,readVerified } from './local-target'
-import { TaskGrant } from './task-grant'
+import { TaskGrant,dynamicPlan } from './task-grant'
+import { documentFolder } from './document-files'
+import { markdownLeaf } from '../infrastructure/markdown-file'
 import type { SourcePort } from './document'
 
 /** A wake event only asks the renderer to revalidate a stored scope. It never grants access. */
@@ -48,6 +50,13 @@ export class DirectService {
       const data=JSON.parse(saved.payload)
       const [kind,id]=JSON.parse(data.context)
       if (kind!=='direct-v1') return
+      if (data.boundary==='dynamic') {
+        const plan=dynamicPlan(id,data.policy,{...data,selected:[]},data.automation,data.issued)
+        if (data.issued>Date.now() || JSON.stringify(plan)!==saved.payload || !this.store.active(saved.receipt)) return
+        // Standby has no native task. Only advertise a route, never construct a grant here.
+        if (markdownLeaf(path.basename(documentFolder(this.source.read()).original))) this.start()
+        return
+      }
       const peer={fingerprint,client:{id,label:'',version:''}}
       const task=TaskGrant.reopen(saved.payload,peer,this.source.read(),Date.now(),()=>this.source.services?.repositories?.()?.choices() ?? [])
       if (task.automation==='unattended-test' && (!task.launch || process.env.INKCHAPTER_QA_VAULT!==path.dirname(task.launch.document))) return

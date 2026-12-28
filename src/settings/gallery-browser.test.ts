@@ -26,6 +26,21 @@ function setup(writable = true) {
   const boxes = () => Array.from(root.querySelectorAll<HTMLInputElement>('input[type=checkbox]'))
   return { root, confirm, close, click, boxes, files }
 }
+
+it('distinguishes a failed read from an empty directory and recovers on refresh', async () => {
+  const { root, click, close } = setup()
+  await vi.waitFor(() => expect(root.textContent).toContain('3 张'))
+  vi.mocked(galleryDirectory).mockRejectedValueOnce(Error('LIBRARY_CONFIG_READ_FAILED'))
+  click('刷新')
+  await vi.waitFor(() => expect(root.querySelector('output')?.textContent).toContain('图库配置读取失败'))
+  expect(root.textContent).not.toContain('当前目录为空')
+  expect(root.textContent).not.toContain('导入图片')
+  vi.mocked(galleryDirectory).mockResolvedValueOnce({ files: [], folders: [] })
+  click('刷新')
+  await vi.waitFor(() => expect(root.querySelector('output')?.textContent).toContain('当前目录为空'))
+  expect(root.textContent).toContain('导入图片')
+  close()
+})
 it('excludes filtered items from a batch and retries only the failure', async () => {
   const { root, click, boxes, files, close } = setup()
   await vi.waitFor(() => expect(boxes()).toHaveLength(3))

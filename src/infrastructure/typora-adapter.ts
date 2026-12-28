@@ -121,11 +121,12 @@ export function captureReloadOptions(file: { finalNewline?: boolean }, api: Typo
     if (!command || command === previous || command.tag !== 'reload' || !command.undo.some(c => c?.type === 'reload') ||
         !command.redo.some(c => c?.type === 'reload')) throw Error('SOURCE_READBACK_FAILED')
     const after = file.finalNewline
-    if (before === after) return
+    if (before === after) return command
     const option = (value: boolean) => ({ type: 'option', option: 'finalNewline', value })
     if (typeof after !== 'boolean') throw Error('SOURCE_READBACK_FAILED')
     command.undo.push(option(before))
     command.redo.unshift(option(after))
+    return command
   }
 }
 

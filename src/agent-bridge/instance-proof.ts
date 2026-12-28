@@ -1,9 +1,12 @@
 import { createHash,createPublicKey,verify } from 'crypto'
 import { protocol,idPattern } from './protocol.ts'
 
-export type InstanceHello = { host:string;challenge:string;instance:string;label:string;version:string;profile?:string }
+import type { ProjectContext } from './project-context'
+export type InstanceHello = { host:string;challenge:string;instance:string;label:string;version:string;profile?:string;project?:ProjectContext }
 export function instanceDigest(h:InstanceHello) {
-  return createHash('sha256').update(JSON.stringify([protocol,h.host,h.challenge,h.instance,h.label,h.version,h.profile ?? ''])).digest('hex')
+  const fields=[protocol,h.host,h.challenge,h.instance,h.label,h.version,h.profile ?? '']
+  if (h.project) fields.push('project/1',JSON.stringify(h.project))
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
 }
 
 /** A verified key is a local instance, never proof of a product name or permission to read a document. */

@@ -2,7 +2,7 @@ import * as nodeFs from 'fs'
 import * as path from 'path'
 import { buildLineSpans } from '../document-utilities/document-markdown-literal-exclusion-v1'
 import { inlineDocumentIssue, paragraphEnd } from './image-source-insertion'
-import { sameBytes, imageFormat, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
+import { sameBytes, imageFormat, imageObjectName, exceedsInlineLimit, inlineParagraphError, inlineParagraphLimit, single, inspect, decodeInlineImage, validateImageData } from './image-validation'
 export { decodeInlineImage, validateImageData, inspectImageBytes } from './image-validation'
 import { readImageBytes } from './image-signature'
 import { githubErrorMessage, privateConversion } from './github-connection-test'
@@ -47,10 +47,7 @@ async function removeOwnedIncompleteFile(
   } catch { /* A replaced or inaccessible path is not ours to remove. */ }
 }
 
-export function imageObjectName(image: ReturnType<typeof inspect>, alternate = false) {
-  const extension = image.format === 'jpeg' ? 'jpg' : image.format === 'svg+xml' ? 'svg' : image.format
-  return image.hash + (alternate ? '-copy.' : '.') + extension
-}
+export { imageObjectName }
 
 export async function extract(dir: string, image: ReturnType<typeof inspect>, current: () => boolean, reused?: () => void, alternate = false) {
   // Reject redirected ancestors before mkdir: realpath alone would silently

@@ -10,6 +10,7 @@
 
 import * as os from 'os'
 import * as path from 'path'
+import { lstatSync, realpathSync } from 'fs'
 import {
   DEFAULT_IMAGE_SETTINGS,
   type ImageSettings,
@@ -49,6 +50,34 @@ export interface ResolveImageDataPathsOptions {
     'globalLibrary' | 'cache' | 'offline' | 'uploadStaging' | 'database'
   >
   env?: Partial<ImagePathEnvironment>
+}
+
+/** Resolve only the directory supplied by the host, before appending any
+ * plugin-owned names. The policy, index and gallery still check their own paths. */
+export function bindImageHostDataDirectory(read: () => string): () => string {
+  let bound: { requested: string; real: string } | undefined
+  const local = (dir: string) => path.isAbsolute(dir) && !/^[/\\]{2}/.test(dir)
+    && !dir.split(/[/\\]/).includes('..')
+  function resolveDirectory(dir: string): string {
+    try {
+      const real = realpathSync.native(dir)
+      if (!local(real) || !lstatSync(real).isDirectory()) throw Error('INVALID_IMAGE_DATA_DIRECTORY')
+      return real
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      // An absent host directory is normal on first use. A dangling link is not.
+      if (lstatSync(dir, { throwIfNoEntry: false }) || dir === path.parse(dir).root) throw error
+      return path.join(resolveDirectory(path.dirname(dir)), path.basename(dir))
+    }
+  }
+  return () => {
+    const raw = read()
+    if (!local(raw)) throw Error('INVALID_IMAGE_DATA_DIRECTORY')
+    const requested = path.resolve(raw), real = resolveDirectory(requested)
+    if (bound?.requested === requested && path.relative(bound.real, real)) throw Error('IMAGE_DATA_DIRECTORY_CHANGED')
+    bound = { requested, real }
+    return real
+  }
 }
 
 /** 从进程环境读取系统目录；缺失时退回到 Node 的通用目录。 */

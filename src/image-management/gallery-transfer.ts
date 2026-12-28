@@ -30,6 +30,7 @@ export interface GalleryContext {
   session?: GitHubImageSession
   index: string
   assets?: ImageAssetService
+  readLocalConfiguration?(): Promise<void>
   current(): boolean
 }
 export const galleryLabel = (repo: Repository) => (repo.profile.name || repo.profile.repository) + ' · 公开'
@@ -49,9 +50,13 @@ export async function galleryDirectory(ctx: GalleryContext, repo: Repository | u
     return { folders: page.folders, files }
   }
   const config = ctx.settings.globalLibrary
-  if (!config.root || config.mode === 'off') throw Error('请先选择并初始化本地图库。')
+  if (!ctx.settings.enabled) throw Error('LIBRARY_DISABLED')
+  await ctx.readLocalConfiguration?.()
+  if (!current()) throw Error('SOURCE_CHANGED')
+  if (config.mode === 'off') throw Error('LIBRARY_DISABLED')
+  if (!config.root) throw Error('LIBRARY_NOT_INITIALIZED')
   const library = new LocalLibrary(config.root, ctx.index)
-  const page = await library.browse(parts, signal)
+  const page = await library.browse(parts, signal, true)
   const files: GalleryItem[] = page.files.map(entry => ({
     name: entry.name, size: entry.bytes, address: path.join(config.root, 'images', ...parts, entry.name),
     read: async () => {

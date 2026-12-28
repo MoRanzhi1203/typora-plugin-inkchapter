@@ -88,7 +88,8 @@ export class DocumentPropertiesSession {
       if (data.problem) throw Error(data.problem)
       return editProperties(lease.markdown,patch)
     }
-    return { data, preview, key:lease.key, verifiedOpening:()=>this.source.verifiedOpening(lease), apply:(patch:PropertyChanges, write?:(next:string)=>void) => {
+    return { data, preview, key:lease.key, matches:(text:string)=>lease.markdown === text && this.source.isCurrent(lease),
+       verifiedOpening:()=>this.source.verifiedOpening(lease), apply:(patch:PropertyChanges, write?:(next:string)=>void) => {
       if (this.writing || !this.source.isCurrent(lease)) throw Error('文稿已变动，请重新打开文档属性')
       const next = preview(patch)
       if (next === lease.markdown) return

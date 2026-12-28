@@ -43,7 +43,16 @@ export class ModuleManager {
   state(id: string) {
     const spec = this.spec(id)
     const registered = this.actions.discover(a => a.moduleId === id).items
-    return { ...this.summary(spec), provides: [...spec.provides], activation: spec.activation,
+    const summary = this.summary(spec)
+    const restart = 'runtime' in this.packageHost && this.packageHost.runtime.restartRequired
+    const recovery = restart || summary.runtime === 'restart' ? 'RESTART_REQUIRED' :
+      summary.runtime === 'failed' ? ('runtime' in this.packageHost ? 'RETRY_ENABLE' : 'RESTART_REQUIRED') :
+      !summary.installed ? 'OFFLINE_INSTALL' : summary.runtime === 'blocked' ? 'ENABLE_DEPENDENCIES' : 'NONE'
+    const kind = id === 'source-safety' || id === 'agent-bridge' ? 'infrastructure' :
+      id.startsWith('ext-') ? 'extension' : 'runtime' in this.packageHost ? 'optional' : 'builtin'
+    return { ...summary, kind, recovery, settings: [...spec.settings],
+      probe: 'runtime' in this.packageHost ? 'runtime' : summary.runtime === 'bundled' ? 'unverified' : 'service',
+      provides: [...spec.provides], activation: spec.activation,
       requires: Object.entries(spec.required).map(([id, version]) => ({ id, version })),
       actions: registered.map(({ id, available }) => ({ id, available })) }
   }
@@ -58,6 +67,7 @@ export class ModuleManager {
     const assembly = this.packageHost
     const fresh = this.plan(plan.id,plan.reload ? 'reload' : plan.enable)
     if (JSON.stringify(plan) !== JSON.stringify(fresh)) throw new CapabilityError('STALE_PLAN')
+    if ('runtime' in assembly && assembly.runtime.restartRequired) throw Error('MODULE_RECOVERY_REQUIRED')
     const stopSelf = access.disconnect && fresh.id === 'agent-bridge' && !fresh.enable && fresh.steps.length === 1 && fresh.steps[0] === fresh.id
     if (!('runtime' in assembly) || !assembly.prefs || fresh.reason !== 'NONE' && !(fresh.reason === 'DISCONNECT' && (access.local || stopSelf))) {
       throw new CapabilityError('CAPABILITY_UNAVAILABLE')
@@ -79,11 +89,14 @@ export class ModuleManager {
       const state = status[this.raw(key)]
       return enable ? state !== 'ENABLED' : state === 'ENABLED' || state === 'BUNDLED'
     })
-    const busy = closure.filter(key => ['busy','starting','stopping','restart'].includes(this.raw(key)))
+    const restarting = 'runtime' in this.packageHost && (this.packageHost.runtime.restartRequired ||
+      closure.some(key => this.raw(key) === 'restart'))
+    const busy = closure.filter(key => ['busy','starting','stopping'].includes(this.raw(key)))
     const reason = !('runtime' in this.packageHost) ? 'FULL_PACKAGE' : this.raw(id) === 'uninstalled' || enable && missing.length ?
-      'NOT_INSTALLED' : busy.length ? 'BUSY' : reload && (!steps.includes(id) || steps.includes('agent-bridge') || steps.includes('source-safety')) ?
+      'NOT_INSTALLED' : restarting ? 'RESTART_REQUIRED' : busy.length ? 'BUSY' : reload && (!steps.includes(id) || steps.includes('agent-bridge') || steps.includes('source-safety')) ?
         'RELOAD_UNAVAILABLE' : steps.includes('agent-bridge') && !enable ? 'DISCONNECT' : 'NONE'
-    return { id, enable, ...(reload ? { reload: true as const, start: [...steps].reverse() } : {}), steps, busy, reason, restartRequired: reason === 'FULL_PACKAGE' || reason === 'NOT_INSTALLED',
+    return { id, enable, ...(reload ? { reload: true as const, start: [...steps].reverse() } : {}), steps, busy, reason,
+      restartRequired: reason === 'FULL_PACKAGE' || reason === 'NOT_INSTALLED' || reason === 'RESTART_REQUIRED',
       generation: this.actions.generation }
   }
 }

@@ -9,8 +9,9 @@ export type AgentId = keyof typeof agents
 export const agentIds = Object.keys(agents) as AgentId[]
 export function identify(label: string, version: string, profile?: 'codex' | 'trae') {
   // Both CLIs announce codex-mcp-client. Never infer a product from its version.
-  const id = /^codex-mcp-client$/i.test(label) ? profile : agentIds.find(key => agents[key].client.test(label))
-  return { id, name: id ? agents[id].name : label, label, version: version || '未提供' }
+  const product = agentIds.find(key => agents[key].client.test(label))
+  const id = /^codex-mcp-client$/i.test(label) ? profile : product === 'ide' && profile === 'trae' ? 'trae' : product
+  return { id, name: product === 'ide' ? agents.ide.name : id ? agents[id].name : label, label, version: version || '未提供' }
 }
 export function configuration(id: AgentId, entry: string, route: string, instance?:string, toml=false) {
   const args = [entry, route]
@@ -27,6 +28,24 @@ export function configuration(id: AgentId, entry: string, route: string, instanc
     '        failOnStartupError: true', '        reconnect: { enabled: false }',
   ].join('\n')
   return ['[mcp_servers.inkchapter]', 'command = "node"', 'args = ' + JSON.stringify(args), 'enabled = true', 'tool_timeout_sec = 65'].join('\n')
+}
+
+/** Ordinary project trust tables are not existing MCP bindings. */
+export function hasInvitationReference(client:AgentId,prior:string) {
+  if (client!=='codex' || /(?:'''|""")/.test(prior)) return /inkchapter/i.test(prior)
+  const projectTable=/^[ \t]*\[projects\.(?:"(?:[^"\\]|\\.)*"|'[^']*')\][ \t]*(?:#.*)?$/
+  return prior.split(/\r?\n/).some(line=>!projectTable.test(line) && /inkchapter/i.test(line))
+}
+
+/** Cordis accepts a literal empty sequence. Keep comments and replace only its empty root. */
+export function appendDshPatch(prior:string,addition:string) {
+  const newline=prior.includes('\r\n')?'\r\n':'\n'
+  const lines=prior.split(/\r?\n/)
+  const active=lines.filter(line=>line.trim() && !line.trimStart().startsWith('#'))
+  const empty=active.length===1 && /^[ \t]*\[[ \t]*\][ \t]*(?:#.*)?$/.test(active[0])
+  if (!empty && prior && (!/^\s*- /m.test(prior) || /^\.\.\./m.test(prior))) throw Error('INVALID_SETUP')
+  const prefix=empty ? lines.map(line=>line===active[0]?line.replace(/\[[ \t]*\]/,''):line).join(newline) : prior
+  return prefix+(prefix?newline:'')+addition.replaceAll('\n',newline)+newline
 }
 
 /** Only replace an exact legacy stanza emitted by this installation. No trust is imported. */

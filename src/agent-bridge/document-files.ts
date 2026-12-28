@@ -46,7 +46,7 @@ export class DocumentFiles {
   private plan?:Plan
   private copy?:{ plan:Plan; stamp:string; expires:number;baseline:string }
   private receipts = new Map<string,Result>()
-  constructor(private now:()=>number) {}
+  constructor(private now:()=>number,private allowed?:(file:string)=>boolean) {}
   release() { this.plan = undefined; this.copy = undefined }
   /** A successful create or a matching filename is not proof of an exact saved draft. */
   verifyCopy(lease:SourceLease,receiptId:string,name:string,version:string,generation:number,baseline:string) {
@@ -68,7 +68,11 @@ export class DocumentFiles {
     return { ...receipt }
   }
   private sample(lease:SourceLease,name:string,method:Method) {
-    try { return snapshot(lease,name,method) }
+    try {
+      if (this.allowed && (!markdownLeaf(name) || !this.allowed(path.join(documentFolder(lease).folder,name))))
+        throw new Refusal('DOC_NOT_AUTHORIZED')
+      return snapshot(lease,name,method)
+    }
     catch (error) { if (error instanceof Refusal) throw error; return unsafe() }
   }
   preview(lease:SourceLease,args:Args,method:Method,generation:number) {

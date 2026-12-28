@@ -88,6 +88,7 @@ export const permissions = {
   configWrite: '查看并修改本库模板、标题格式库、题注和公式编号及本库和本文标题编号、界面、目录和检测设置（须选连续修改）',
   documentHistory: '撤销或重做本次交接内此连接的正文修改（须选连续修改，不回退磁盘和资源）',
   replaceDocument: '允许显式替换整篇正文（需允许提案或连续修改；不含保存）',
+  documentProperties: '修改当前文稿的标题、检查、题注和公式属性（仅编辑缓冲区，须选连续修改）',
   headingOwnership: '核对并修复本稿全部标题编号归属记录（不修改正文，需允许提案或连续修改）',
   captionNames: '查看并更改本稿表名与代码名（写入题注文件，需允许提案或连续修改）',
   viewControl: '控制当前文档视图（章节和图片定位、代码折展、诊断面板和定位、大纲编号同步与整树或单节折展，须选连续修改）',
@@ -261,9 +262,9 @@ export function taskNeedsInputCheck(tool:unknown) {
   return typeof tool === 'string' && Object.prototype.hasOwnProperty.call(tasks,tool) &&
     Object.prototype.hasOwnProperty.call(tasks[tool as TaskTool].properties,'ownerEpoch')
 }
-export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown;navigationFiles?():unknown;profiles?():unknown;uploader?():unknown;project?():unknown;protectedDocument?(file:string):boolean }) {
+export function permitted(permissions: readonly Permission[], service: { formats(): Format[]; actions(): Transfer[]; gallery(): string[]; share(): boolean;windowImages?:unknown;inlineShare?():unknown;placement?():unknown;storage?():unknown;policy?():unknown;repositories?():unknown;navigationFiles?():unknown;profiles?():unknown;uploader?():unknown;project?():unknown;protectedDocument?(file:string):boolean }, dynamic = false) {
   const has = (p: Permission) => permissions.includes(p)
-  const formats = has('export') ? service.formats() : []
+  const formats = has('export') ? service.formats().filter(f => !dynamic || !isNumbered(f)) : []
   const actions = !has('resources') ? [] : service.actions().filter(a => a === 'upload' ? has('transfer') && has('remoteWrite') :
     a === 'download' ? has('transfer') : a !== 'save' && has('migrate'))
   const gallery = has('gallery') ? service.gallery() : []
@@ -455,7 +456,7 @@ export function extensionFix(id: unknown): id is string {
 }
 export function structural(tool: unknown, args: unknown) {
   return tool === 'inkchapter_invoke_action' && isObject(args) &&
-    (args.capabilityId === 'heading.reconcile' || structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || !!nameOwner(args.capabilityId) || extensionFix(args.capabilityId))
+    (args.capabilityId === 'document.properties' || args.capabilityId === 'heading.reconcile' || structureIds.some(id => id === args.capabilityId) || isHeadingWrite(args.capabilityId) || isObjectWrite(args.capabilityId) || !!imageOwner(args.capabilityId) || !!nameOwner(args.capabilityId) || extensionFix(args.capabilityId))
 }
 export const viewIds = ['code.fold.set','code.fold.block','image.locate','diagnostic.locate','diagnostic.panel','section.locate','section.fold','outline.sync','outline.fold'] as const
 export const viewOwner = (id: unknown) => id === 'outline.sync' || id === 'outline.fold' ? 'headings' : id === 'section.locate' || id === 'section.fold' ? 'navigation' : id === 'diagnostic.locate' || id === 'diagnostic.panel' ? 'check' : id === 'image.locate' ? 'image-edit' : viewIds.some(key => key === id) ? 'code-fold' : undefined
@@ -464,7 +465,7 @@ export function controlsView(tool: unknown, args: unknown) {
 }
 export function usesResources(permission: Permission) {
   return permission !== 'closeTabs' && permission !== 'fileReveal' && permission !== 'documentOpen' && permission !== 'documentCreate' && permission !== 'documentSaveAs' && permission !== 'indentRead' && permission !== 'indentWrite' && permission !== 'sendPeer' && permission !== 'receivePeer' && permission !== 'lockRead' && permission !== 'lockControl' && !permission.startsWith('print') && !permission.startsWith('typography') && permission !== 'filePath' && permission !== 'fileTransferStatus' && permission !== 'hostRead' && permission !== 'hostWrite' && permission !== 'hostCheck' && permission !== 'runtimeRead' && permission !== 'runtimeClear' && permission !== 'recoveryResolve' && permission !== 'recoveryExport' && permission !== 'recoveryDelete' && permission !== 'recoveryRead' && permission !== 'recordsRead' && permission !== 'recordsClear' && permission !== 'documentHistory' && permission !== 'replaceDocument' && permission !== 'headingOwnership' && permission !== 'captionNames' && permission !== 'workflowExport' && permission !== 'workflowImages' && permission !== 'dispatch' && permission !== 'moduleInspect' && permission !== 'moduleManage' && permission !== 'moduleDisconnect' && permission !== 'viewControl' &&
-    permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
+    permission !== 'documentProperties' && permission !== 'formatDelete' && permission !== 'configRead' && permission !== 'configWrite' && permission !== 'workflowRun' && permission !== 'workflowManage'
 }
 export type Tool = keyof typeof definitions
 export const tools = Object.keys(definitions) as Tool[]

@@ -429,8 +429,10 @@ export class DocumentHubController {
     }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.objectCurrent = undefined
-    // Retain the current lease only until the workbench closes, not across documents.
-    if (this.tab === 'images' && this.model?.image) this.model = { ...this.model, image: null }
+    if (this.tab === 'images') {
+      this.options.onImagesHidden?.()
+      if (this.model?.image) this.model = { ...this.model, image: null }
+    }
     this.tab = tab
     this.positionRoot()
     this.closePopup()

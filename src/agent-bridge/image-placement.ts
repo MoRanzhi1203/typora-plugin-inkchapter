@@ -20,7 +20,8 @@ export class ImagePlacement {
   private pending?:Plan
   constructor(private now:()=>number) {}
   release() { this.pending = undefined }
-  plan(args:Args,generation:number,baseline:string,sources:ImageSources,absolute:boolean,candidate:typeof imagePlacementCandidate,occurrence?:number):TaskPlan {
+  plan(args:Args,generation:number,baseline:string,sources:ImageSources,absolute:boolean,candidate:typeof imagePlacementCandidate,
+    occurrence?:number,check?:(file:string)=>void):TaskPlan {
     const saved = args.planId ? this.pending : undefined, version = args.version!
     if (args.planId && (!saved || saved.id !== args.planId || saved.hash !== args.candidateHash || saved.version !== version ||
         saved.generation !== generation || saved.baseline !== baseline || saved.expires <= this.now())) stale()
@@ -28,7 +29,9 @@ export class ImagePlacement {
     if (selection.target === 'absolute' && !absolute) throw new Refusal('PERMISSION_DENIED')
     return { preview:()=>({ title:'插入或替换图片',lines:[],canRun:true }),run:async ctx=>{
       this.release(); ctx.check()
-      const { source,target } = selection, image = sources.read(source,version,generation)
+      const { source,target } = selection
+      check?.(sources.resolve(source,version,generation).file)
+      const image = sources.read(source,version,generation)
       if (saved && saved.imageHash !== image.hash) throw new Refusal('RESOURCE_CHANGED')
       if (target === 'inline' && exceedsInlineLimit(image.bytes.length)) throw new Refusal('LIMIT_EXCEEDED')
       const uri = 'data:image/'+image.format+';base64,'+image.bytes.toString('base64')
@@ -36,6 +39,8 @@ export class ImagePlacement {
       ctx.check()
       // Inside commit the transaction owns the epoch; its callback rechecks only the selected asset.
       const verify = (resolved:string|null) => {
+        check?.(image.file)
+        if (resolved) check?.(resolved)
         if (resolved && resolved !== image.file && identity(resolved) !== identity(image.file)) throw new Refusal('RESOURCE_CHANGED')
         if (saved && saved.expires <= this.now()) stale()
         if (sources.read(source,version,generation).hash !== image.hash) throw new Refusal('RESOURCE_CHANGED')

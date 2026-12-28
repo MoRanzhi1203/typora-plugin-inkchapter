@@ -44,6 +44,24 @@ export function activeMarkdownEditor(leaf:unknown,key:string):boolean {
     node.view?.isEditor?.()===true && normalizePath(node.state?.path)===key
 }
 
+/** The workspace leaf survives activation changes and is replaced on reopen. */
+export class DocumentTabState<T extends object> {
+  private readonly entries = new WeakMap<object, { key: string; value: T }>()
+
+  constructor(private readonly create: () => T) {}
+
+  forActiveEditor(leaf: unknown, path: string): T {
+    const key = normalizePath(path)
+    if (!key || !activeMarkdownEditor(leaf, key)) return this.create()
+    const tab = leaf as object
+    const current = this.entries.get(tab)
+    if (current?.key === key) return current.value
+    const value = this.create()
+    this.entries.set(tab, { key, value })
+    return value
+  }
+}
+
 export function resolveDocumentBinding(sources: DocumentBindingSources): DocumentBinding {
   const editorPath = normalizePath(sources.readEditorPath())
   const activePath = normalizePath(sources.readActivePath())
