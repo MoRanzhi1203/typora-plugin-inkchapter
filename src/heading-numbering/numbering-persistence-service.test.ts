@@ -705,6 +705,64 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.markdown()).toBe(previous.replace('1. First','7. First') + '\n## 4. New')
   })
 
+  it.each([true, false])('resumes numbering surviving chapters and incomplete deeper levels with visibility %s', visible => {
+    const join = (...lines: string[]) => lines.join('\r\n')
+    const tail = join('', '~~~md', '#### Not a heading', '~~~', '')
+    const survivor = join('## 2. Chapter', '', '### 2.1 Section', '#### Detail', '##### Example', '###### Note')
+    const paused = join('# Book', '', survivor) + tail
+    const heading = { enabled: true, headingNumberingVisible: visible }
+    const h = createHarness(join('# Book', '', '## 1. Removed chapter', '', survivor) + tail, { heading })
+    h.service.bindEditor(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = false; h.service.refreshEditor()
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    for (const enabled of [true, false, true]) {
+      heading.enabled = enabled; h.service.refreshEditor(); vi.advanceTimersByTime(100)
+    }
+    expect(h.writes).toEqual([])
+    vi.advanceTimersByTime(600); h.fireSave()
+    expect(h.writes).toEqual([
+      join('# Book', '', '## 1. Chapter', '', '### 1.1 Section', '#### 1.1.1 Detail', '##### 1.1.1.1 Example', '###### 1.1.1.1.1 Note') + tail,
+    ])
+  })
+
+  it('fills an incomplete deeper level on resume without a structural edit', () => {
+    const initial = '# Book\n## 1. Chapter\n### 1.1 Section\n#### Detail'
+    const heading = { enabled: false }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([initial.replace('#### Detail', '#### 1.1.1 Detail')])
+  })
+
+  it('preserves manually removed or edited prefixes, duplicate rows and old mismatches on resume', () => {
+    const heading = { enabled: true }
+    const h = createHarness('# Book\n## 1. Removed\n## 2. Edited\n## 3. Duplicate\n## 3. Duplicate\n## 5. Stripped\n## 9. Wrong\n## 7. Survives', { heading })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = '# Book\n## 8. Edited\n## 3. Duplicate\n## Stripped\n## 9. Wrong\n## 7. Survives'
+    h.setMarkdown(paused); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = true; h.service.refreshEditor(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([paused.replace('7. Survives', '5. Survives')])
+  })
+
+  it.each(['document', 'history', 'rules'])('does not reuse paused numbering proof across a change of %s', change => {
+    const heading: Partial<HeadingNumberingSettings> = { enabled: true }
+    const history = { generation: 0, index: -1, commandStack: [] }
+    const h = createHarness('# Book\n## 1. Removed\n## 2. Survivor', { heading, history })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    h.setMarkdown('# Book\n## 2. Survivor')
+    if (change === 'document') { h.setDocumentKey('docs/other.md'); h.fireSwitch() }
+    else if (change === 'history') history.generation++
+    else heading.maxDepth = 5
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
+    expect(h.writes).toEqual([])
+  })
+
   it('auto-edit sync ignores body-only typing', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()

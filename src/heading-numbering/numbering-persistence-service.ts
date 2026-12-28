@@ -130,6 +130,7 @@ export class NumberingPersistenceService {
   private readonly view = new SourceHeadingView()
   private baseline?: {
     current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string
+    resuming?: boolean
   }
   private undoTarget?: {
     before: string; after: string; index: number; command: unknown
@@ -194,10 +195,19 @@ export class NumberingPersistenceService {
     if (!this.live || this.writing) return
     const current = this.captureSession()
     if (!current()) { this.view.clear(); return }
-    if (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')) { this.view.clear(); return }
     const settings = this.deps.getHeadingSettings()
     const rules = automaticHeadingRules(settings)
     const previous = this.baseline
+    const sourceView = typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')
+    if (!settings.enabled && previous?.current()) {
+      if (previous.enabled) this.maintenanceEpoch++
+      this.writtenRows = undefined
+      this.pendingStructure = false
+      previous.enabled = false
+      previous.resuming = false
+      this.cancelEdit()
+    }
+    if (sourceView) { this.view.clear(); return }
     if (!previous?.current()) {
       const plan = this.planCurrent()
       if (plan && current()) {
@@ -205,19 +215,17 @@ export class NumberingPersistenceService {
         // Even a fully unnumbered draft must stay clean until a structural edit or save.
         this.baseline = { current, plan, enabled: settings.enabled, rules }
       }
-    } else if (!settings.enabled) {
-      if (previous.enabled) this.maintenanceEpoch++
-      this.writtenRows = undefined
-      this.pendingStructure = false
-      previous.enabled = false
-      this.cancelEdit()
-    } else if (!previous.enabled || previous.rules !== rules) {
+    } else if (settings.enabled && (!previous.enabled || previous.rules !== rules)) {
       this.maintenanceEpoch++
-      if (!previous.enabled) {
-        // Never inherit edit continuity across a period of unrestricted editing.
+      if (!previous.enabled && previous.rules === rules) {
+        // The pre-pause snapshot can still prove exact surviving rows. The
+        // resume pass checks it against the current source before any write.
+        previous.resuming = true
+      } else if (!previous.enabled || previous.resuming) {
         const plan = this.planCurrent()
         if (!plan || !current()) return
         previous.plan = plan
+        previous.resuming = false
       }
       previous.enabled = true; previous.rules = rules
       this.scheduleAutoSync(true)
@@ -240,7 +248,9 @@ export class NumberingPersistenceService {
   }
 
   private continuity(markdown: string) {
-    const previous = this.baseline?.current() ? this.baseline.plan : undefined
+    const baseline = this.baseline?.current() ? this.baseline : undefined
+    const previous = baseline?.plan
+    if (baseline?.resuming && previous) return this.resumeContinuity(previous, markdown)
     const continuity = new Set<string>(), historicalGaps = new Set<string>()
     const seen = new Set<string>(), ambiguous = new Set<string>()
     const rows = parseMarkdownHeadings(markdown).headings
@@ -258,6 +268,37 @@ export class NumberingPersistenceService {
         // A save can precede the edit debounce. Renaming a historical gap is
         // not permission to fill it, even if its exact text no longer exists.
         if (sameLevels && !seen.has(text)) historicalGaps.add(rows[i].text)
+      }
+    }
+    return { continuity, historicalGaps }
+  }
+
+  private resumeContinuity(previous: HeadingNumberPersistencePlan, markdown: string) {
+    const rows = parseMarkdownHeadings(markdown).headings
+    const live = rows.length === previous.headings.length && rows.every((row, i) => row.raw === previous.headings[i].before)
+      ? previous.headings : this.planCurrent(markdown)?.headings ?? []
+    const headingText = (row: string) => row.replace(/^ {0,3}#{1,6}[ \t]+/, '')
+    const uniqueByText = (rows: readonly HeadingNumberPersistencePlan['headings'][number][]) => {
+      const index = new Map<string, typeof rows[number] | null>()
+      for (const row of rows) {
+        const text = headingText(row.before)
+        index.set(text, index.has(text) ? null : row)
+      }
+      return index
+    }
+    const prior = uniqueByText(previous.headings), current = uniqueByText(live)
+    const deepestNumberedLevel = [...previous.headings, ...live].reduce((max, row) => row.detected ? Math.max(max, row.level) : max, 0)
+    const continuity = new Set<string>(), historicalGaps = new Set<string>()
+    for (const row of live) {
+      const text = headingText(row.before)
+      const before = prior.get(text)
+      const unchanged = before?.before === row.before && current.get(text) === row
+      if (unchanged && before.detected && before.validation.status === 'VALID') continuity.add(text)
+      // Complete deeper levels that have never had numbering in either
+      // snapshot. Keep existing gaps within numbered levels and preserve edits
+      // made while paused, including a prefix removed by the user.
+      if (!row.detected && deepestNumberedLevel && !(unchanged && !before.detected && row.level > deepestNumberedLevel)) {
+        historicalGaps.add(text)
       }
     }
     return { continuity, historicalGaps }
@@ -1040,7 +1081,10 @@ export class NumberingPersistenceService {
       return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
     }
     if (!plan.changed) {
-      if (automatic && this.baseline?.current()) this.baseline.plan = plan
+      if (automatic && this.baseline?.current()) {
+        this.baseline.plan = plan
+        this.baseline.resuming = false
+      }
       if (options?.write !== false) commitOwnership(markdown)
       this.lastFailure = null
       const result: NumberingSyncResult = {
