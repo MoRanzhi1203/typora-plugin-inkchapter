@@ -1,3 +1,6 @@
+/** Body attribute that changes the rendered width of real heading prefixes. */
+export const HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE = 'data-inkchapter-hide-heading-prefixes'
+
 /** A code example or hidden template is not part of the document outline. */
 export function isBodyHeading(el: Element): boolean {
   return !el.closest('pre, code, .md-codeblock') && !el.closest('[hidden], template')

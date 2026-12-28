@@ -1,3 +1,4 @@
+import { HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE } from '../infrastructure/native-heading-text'
 import type { HeadingNumberPersistencePlan } from './heading-number-persistence'
 
 /** Restore a collapsed caret only if the native transaction remounted the same
@@ -41,7 +42,6 @@ export function captureHeadingCaret() {
 }
 
 const HIDDEN_PREFIX = 'data-inkchapter-hidden-heading-prefix'
-const HIDE_PREFIXES = 'data-inkchapter-hide-heading-prefixes'
 const selector = '#write > :is(h1,h2,h3,h4,h5,h6)'
 
 export function sourceHeadingRanges(plan: HeadingNumberPersistencePlan, root: Document): Range[] {
@@ -233,7 +233,7 @@ export class SourceHeadingView {
       const decoration = hidePrefix(range)
       if (decoration) this.decorations.push(decoration)
     }
-    document.body.toggleAttribute(HIDE_PREFIXES, this.hidden && this.decorations.length > 0)
+    document.body.toggleAttribute(HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE, this.hidden && this.decorations.length > 0)
     this.observer?.takeRecords()
   }
   sync(hidden: boolean, read: () => HeadingNumberPersistencePlan | null) {
@@ -249,7 +249,7 @@ export class SourceHeadingView {
     this.observeContent()
     // Keep source-bound inline leaves stable across display-only changes.
     // The document/module cleanup path removes every decoration.
-    if (!hidden) document.body.removeAttribute(HIDE_PREFIXES)
+    if (!hidden) document.body.removeAttribute(HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE)
     if (this.hidden || this.counters || this.marked.length) this.schedule()
   }
   private observeContent() {
@@ -273,7 +273,7 @@ export class SourceHeadingView {
     if (this.frame !== undefined) cancelAnimationFrame(this.frame)
     this.frame = undefined; this.read = undefined
     this.unmark()
-    document.body.removeAttribute(HIDE_PREFIXES)
+    document.body.removeAttribute(HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE)
     this.restorePrefixes()
   }
 }

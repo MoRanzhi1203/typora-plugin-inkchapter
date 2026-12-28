@@ -14,6 +14,7 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE } from '../infrastructure/native-heading-text'
 import { DocumentUtilityOverlayHost } from './document-utility-overlay-host'
 import { DiagnosticLocateFrameController, DIAGNOSTIC_INLINE_FRAGMENT_CLASS } from './document-diagnostic-locate-frame'
 import type { DocumentDiagnosticsProviders } from './document-diagnostics-authority'
@@ -226,6 +227,35 @@ describe('R2-EPOCH — DocumentLayoutEpoch authority', () => {
     // A real layout mutation DOES bump.
     api(host).bumpDocumentLayoutEpoch('HEADING_NUMBERING_PROJECTION')
     expect(api(host).getDocumentLayoutEpoch()).toBe(before + 1)
+  })
+
+  it('repositions an existing heading badge when only the source prefix width changes', async () => {
+    const w = makeWorld()
+    host = w.h
+    const attr = HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE
+    inject(host, [headingDiag('E1', 'HEADING_LEVEL_GAP', 'error', { previousLevel: 4, currentLevel: 6, missingLevels: [5] })])
+    api(host).renderHeadingDiagnosticMarkers()
+    try {
+      await flushRaf()
+      const chipLeft = () => Number.parseFloat(document.querySelector<HTMLElement>('.inkchapter-heading-diagnostic-reason')?.style.left ?? '')
+      const visibleLeft = chipLeft()
+      const before = api(host).getDocumentLayoutEpoch()
+      const text = w.heading.textContent
+      const positions = [{ hidden: true, right: 350 }, { hidden: false, right: 420 }]
+      for (const { hidden, right } of positions) {
+        stubRangeRects([{ left: 200, top: 204, right, bottom: 228 }])
+        document.body.toggleAttribute(attr, hidden)
+        await Promise.resolve()
+        await flushRaf()
+        expect(chipLeft()).toBeGreaterThan(right)
+        if (hidden) expect(chipLeft()).toBeLessThan(visibleLeft)
+        else expect(chipLeft()).toBe(visibleLeft)
+      }
+      expect(w.heading.textContent).toBe(text)
+      expect(api(host).getDocumentLayoutEpoch()).toBe(before + 2)
+    } finally {
+      document.body.removeAttribute(attr)
+    }
   })
 
   it('R2-EPOCH-4: a stale marker geometry is re-measured in ONE coalesced frame (drift stays 0)', async () => {

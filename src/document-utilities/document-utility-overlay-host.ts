@@ -1,4 +1,5 @@
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
+import { HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE } from '../infrastructure/native-heading-text'
 import { outlineDiagnosticByElement } from './document-diagnostic-outline-projection-v514-r2'
 /**
  * Phase 7R.3.11 — Document Utility Overlay Host (singleton).
@@ -5149,19 +5150,28 @@ export class DocumentUtilityOverlayHost {
     // ── LIVE-UPDATE CLOSURE §7 — the EDITING-MODE re-evaluation trigger. Typora
     // toggles the `.typora-sourceview-on` class on `<body>` when switching between
     // the WYSIWYG editor and source code mode; the internal blank-line decision must
-    // be re-evaluated against the NEW mode's data source (a result computed in the
-    // other mode is never reused). This is a READ-ONLY observer on ONE element's
-    // `class` attribute — it never writes any class back (no write-observe feedback
-    // loop) — and it is event-driven, never a timer / poll.
+    // be re-evaluated against the new mode's data source. Heading-number display
+    // also changes layout through a body attribute without changing Markdown.
     if (typeof document !== 'undefined' && document.body && typeof MutationObserver === 'function') {
-      this.internalBlankModeObserver = new MutationObserver(() => {
-        if (document.body.classList.contains('typora-sourceview-on')) {
+      const body = document.body
+      let hiddenPrefixes = body.hasAttribute(HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE)
+      this.internalBlankModeObserver = new MutationObserver(records => {
+        const hidden = body.hasAttribute(HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE)
+        if (hidden !== hiddenPrefixes) {
+          hiddenPrefixes = hidden
+          // Existing diagnostic facts stay valid. Re-measure their geometry
+          // after the prefix width changes, including any wrapped headings.
+          this.headingVisualDirtyScope = null
+          this.bumpDocumentLayoutEpoch('HEADING_NUMBERING_PROJECTION')
+        }
+        if (!records.some(record => record.attributeName === 'class')) return
+        if (body.classList.contains('typora-sourceview-on')) {
           this.contentBlockToolbar?.dropImageBar()
           if (this.lastInternalBlankEditingMode !== 'source' && this.documentHub?.isOpen() && this.documentHub.getActiveTab() !== 'diagnostics') this.documentHub.close()
         }
         this.reevaluateInternalBlankLineMode()
       })
-      this.internalBlankModeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] })
+      this.internalBlankModeObserver.observe(body, { attributes: true, attributeFilter: ['class', HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE] })
       this.disposables.push(() => {
         this.internalBlankModeObserver?.disconnect()
         this.internalBlankModeObserver = null
