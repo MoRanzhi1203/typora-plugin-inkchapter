@@ -127,12 +127,13 @@ export class GitHubResources {
       try {
         response = token === undefined ? await cliRequest(input) : await this.request({ ...input, token })
       } catch (error) {
+        if (this.signal.aborted) throw Error(writing ? 'GITHUB_WRITE_UNKNOWN' : 'CANCELLED')
         const transient = error instanceof Error && ['GITHUB_NETWORK_ERROR', 'GITHUB_TIMEOUT'].includes(error.message)
         if (writing && transient) throw Error('GITHUB_WRITE_UNKNOWN')
         if (writing || attempt || !transient || this.signal.aborted) throw error
       }
+      if (this.signal.aborted) throw Error(writing ? 'GITHUB_WRITE_UNKNOWN' : 'CANCELLED')
       this.current()
-      check(!this.signal.aborted)
       if (response) {
         const { status } = response
         if (status < 400) return response

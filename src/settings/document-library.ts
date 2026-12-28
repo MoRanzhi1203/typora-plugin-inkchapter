@@ -1,4 +1,4 @@
-import { errorCode } from '../resources/index'
+import { errorCode, operationError } from '../resources/index'
 import { filterDocuments } from '../resources/libraries'
 import type { DocumentRow, Libraries, Library, LibraryInput } from '../resources/libraries'
 
@@ -126,7 +126,7 @@ export class LibraryCenter {
     const operation = this.operation = new AbortController()
     this.root.setAttribute('aria-busy','true')
     this.notice.textContent = '处理中…'
-    void task(operation.signal).catch(e => { this.notice.textContent = message(e) }).finally(() => {
+    void task(operation.signal).catch(e => { this.notice.textContent = message(Error(operationError(e,operation.signal))) }).finally(() => {
       this.operation = undefined
       if (!this.root.isConnected) return
       this.root.removeAttribute('aria-busy')

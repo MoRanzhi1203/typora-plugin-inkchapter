@@ -6,6 +6,8 @@ import { bindBuiltins } from '../core/module-runtime'
 import type { ModuleSpec } from '../core/module-runtime'
 import { CapabilityRegistry } from '../core/capability-registry'
 import { ImageAssetIndex } from '../image-management/image-asset-index'
+import { GitHubResources } from '../image-management/github-resources'
+import type { ImageRemoteProfile } from '../image-management/image-settings'
 import { contentsBody } from '../image-management/github-connection-test'
 import { digest } from '../infrastructure/document-version-io'
 import { LocalStore } from './local-store'
@@ -137,4 +139,28 @@ it('mounts the production GitHub dependency closure before offering resource act
   expect(registry.discover(() => true).items.map(row => row.id)).toEqual(['resource.summary'])
   close()
   expect(registry.discover(() => true).items).toEqual([])
+})
+
+it('classifies revoked, rate-limited and interrupted repository reads without leaking or retrying them',async () => {
+  const profile:ImageRemoteProfile = { owner:'example',repository:'synthetic',provider:'github',branch:'main',
+    enabled:true,visibility:'public',remoteProfileId:'one',credentialReferenceId:'',urlStrategy:'raw',customUrlBase:'',remoteDirectory:'' }
+  for (const [status,reason] of [[401,'GITHUB_AUTH'],[429,'GITHUB_LIMIT'],[403,'GITHUB_LIMIT'],[0,'CANCELLED']] as const) {
+    const controller = new AbortController()
+    let count = 0
+    const service = new GitHubResources({} as never,controller.signal,()=>{},async () => {
+      count++
+      if (!status) { controller.abort(); throw Error('ACCESS_UNVERIFIED') }
+      return { status,limited:status !== 401,json:null }
+    },'anonymous')
+    await expect(service.repository(profile)).rejects.toThrow(reason)
+    expect(count).toBe(1)
+  }
+})
+it('preserves unknown remote write outcome even after cancellation',async () => {
+  const index = new ResourceIndex(temp(),()=>({})), controller = new AbortController()
+  await expect(index.transaction('write','target',controller.signal,async () => {
+    controller.abort()
+    throw Error('GITHUB_WRITE_UNKNOWN')
+  })).rejects.toThrow('GITHUB_WRITE_UNKNOWN')
+  expect(index.read().operations[0]).toMatchObject({ state:'cancelled',error:'GITHUB_WRITE_UNKNOWN' })
 })

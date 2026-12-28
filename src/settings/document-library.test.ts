@@ -73,3 +73,12 @@ it('opens on demand, supports selection across folders and closes with a cancell
   expect(close).toHaveBeenCalledOnce()
   expect(center.root.isConnected).toBe(false)
 })
+
+it('reports cancellation even when the CLI rejects a stopped read as unverified',async () => {
+  const { service } = setup()
+  const center = new LibraryCenter(service,()=>{})
+  center.run(signal => new Promise((_,reject) => signal.addEventListener('abort',()=>reject(Error('ACCESS_UNVERIFIED')))))
+  Array.from(center.root.querySelectorAll('button')).find(node => node.textContent === '取消任务')!.click()
+  await vi.waitFor(()=>expect(center.notice.textContent).toContain('已取消'))
+  center.close()
+})

@@ -32,6 +32,11 @@ export function errorCode(error:unknown) {
   return ['EEXIST','EPERM','EBUSY','EACCES'].includes((error as NodeJS.ErrnoException)?.code ?? '') ? 'BUSY' : 'IO_FAILED'
 }
 
+export function operationError(error:unknown,signal:AbortSignal) {
+  const code = errorCode(error)
+  return signal.aborted && code !== 'GITHUB_WRITE_UNKNOWN' ? 'CANCELLED' : code
+}
+
 /** Independent renderers compare the complete disk version before publication.
  * Cache objects are disposable. Work, bases and recovery copies are outside cache/. */
 export class ResourceIndex<T> {
@@ -86,7 +91,7 @@ export class ResourceIndex<T> {
     } catch (e) {
       await update(item => {
         item.state = signal.aborted ? 'cancelled' : 'failed'
-        item.error = signal.aborted ? 'CANCELLED' : errorCode(e)
+        item.error = operationError(e,signal)
       })
       throw e
     }

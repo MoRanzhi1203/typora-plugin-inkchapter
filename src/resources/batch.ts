@@ -1,4 +1,4 @@
-import { errorCode } from './index'
+import { operationError } from './index'
 
 export interface BatchResult<T> {
   total:number
@@ -17,7 +17,7 @@ export async function batch<T>(items:readonly T[],signal:AbortSignal,execute:(it
         await execute(item)
         result.successful.push(item)
       } catch (e) {
-        result.failed.push({ item,reason:signal.aborted?'CANCELLED':errorCode(e) })
+        result.failed.push({ item,reason:operationError(e,signal) })
       }
     }
     progress(result)
