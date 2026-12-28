@@ -43,6 +43,7 @@ function removeEditorProjection(root: DocumentFragment): void {
   // A user-authored span or a source number is not an editor projection.
   root.querySelectorAll('span.inkchapter-toc-number[data-inkchapter-toc-number="true"]').forEach(el => el.remove())
   root.querySelectorAll('.inkchapter-toc-hidden').forEach(el => el.classList.remove('inkchapter-toc-hidden'))
+  root.querySelectorAll('span[data-inkchapter-hidden-heading-prefix]').forEach(el => el.replaceWith(...el.childNodes))
   root.querySelectorAll('[data-inkchapter-content-toolbar],.inkchapter-content-toolbar,button.inkchapter-content-toolbar__btn--fold-bottom')
     .forEach(el => el.remove())
   for (const el of root.querySelectorAll<HTMLElement>('pre.md-fences,pre[data-inkchapter-code-folded]')) {
@@ -55,7 +56,7 @@ function removeEditorProjection(root: DocumentFragment): void {
 }
 
 function withoutEditorProjection(html: string): string {
-  if (!/inkchapter-(?:meta-bar|content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
+  if (!/inkchapter-(?:meta-bar|content-toolbar|code-folded|fold-|langbar|toc-number|toc-hidden|hidden-heading-prefix)|in-text-selection|md-focus|md-meta-block/.test(html)) return html
   const template = document.createElement('template')
   template.innerHTML = html
   removeEditorProjection(template.content)

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { bindOutlineMenu } from './outline-toolbar-controller'
+import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 
 const trigger = () => document.querySelector<HTMLButtonElement>('.inkchapter-outline-menu-trigger')
 const items = () => [...document.querySelectorAll<HTMLElement>('.inkchapter-outline-menu-item')]

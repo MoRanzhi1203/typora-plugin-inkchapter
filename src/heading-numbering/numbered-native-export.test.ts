@@ -177,3 +177,11 @@ it.each(['collapsed','expanded','hidden'])('drops editor property chrome and the
   const html=numberHtmlFragment(doc,bar+'<pre class="md-meta-block">inkchapter: private</pre>'+body,{headings:[],fences:[]})
   expect(html).toBe(body)
 })
+
+
+it('unwraps editor-only hidden heading prefixes without removing source numbers', () => {
+  const doc = new JSDOM().window.document
+  const source = '<h2><span data-inkchapter-hidden-heading-prefix>1. </span>Heading</h2>'
+  expect(numberHtmlFragment(doc, source, { headings: [{ level:2, prefix:'' }], fences:[] }))
+    .toBe('<h2>1. Heading</h2>')
+})

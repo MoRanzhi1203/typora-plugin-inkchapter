@@ -2553,7 +2553,6 @@ export default class extends Plugin<InkChapterSettings> {
       writeDocumentHeadingSwitches: changes => this.properties.capture().apply({ heading: changes }),
       commitHeadingSwitches: (next, check) => pluginSettings.commitNumbering('headingNumberingScopes', next, check),
       reportHeadingSwitchFailure: () => this.tasks.warning('无法保存当前文档的标题编号设置，请检查文档和配置状态。'),
-      pendingHeadingDecorations: snapshot => this.numberingPersistence?.pendingDecorations(snapshot.headings, snapshot),
       reconcileClearHistory: (root, changes) => {
         this.numberingPersistence?.reconcileClearHistory()
         if (!this.source.disposed && !this.source.composing && !this.source.binding().mismatch) {

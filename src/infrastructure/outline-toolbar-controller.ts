@@ -1,4 +1,4 @@
-import { readNativeOutlineFold, setNativeOutlineFold } from '../infrastructure/native-outline-fold'
+import { readNativeOutlineFold, setNativeOutlineFold } from './native-outline-fold'
 import './outline-toolbar.scss'
 
 export interface OutlineNumberingMenu {

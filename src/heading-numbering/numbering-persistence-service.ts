@@ -13,7 +13,6 @@
  */
 
 import { onlyTableStyleChanged } from './document-properties'
-import { buildHeadingDecorationProjections, type HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
@@ -119,6 +118,8 @@ export interface NumberingPreviewHeading {
 
 const AUTO_SYNC_DEBOUNCE_MS = 400
 /** R58 — automatic triggers that must NOT overwrite a user-edited wrong number. */
+const automaticHeadingRules = (settings: HeadingNumberingSettings) =>
+  JSON.stringify([settings.numberingStart, settings.maxDepth, settings.levels])
 const AUTOMATIC_SYNC_REASONS = new Set(['auto-edit', 'save'])
 
 export class NumberingPersistenceService {
@@ -129,7 +130,6 @@ export class NumberingPersistenceService {
   private readonly view = new SourceHeadingView()
   private baseline?: {
     current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string
-    preview?: { snapshot: object; decorations: HeadingDecorationProjection[] }
   }
   private undoTarget?: {
     before: string; after: string; index: number; command: unknown
@@ -145,6 +145,7 @@ export class NumberingPersistenceService {
   }
 
   private lastStructure?: string
+  private maintenanceEpoch = 0
   private writtenRows?: { current: () => boolean; rows: Set<string> }
 
   private get writtenAlphabeticRows() {
@@ -195,7 +196,7 @@ export class NumberingPersistenceService {
     if (!current()) { this.view.clear(); return }
     if (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')) { this.view.clear(); return }
     const settings = this.deps.getHeadingSettings()
-    const rules = JSON.stringify([settings.numberingStart, settings.maxDepth, settings.levels])
+    const rules = automaticHeadingRules(settings)
     const previous = this.baseline
     if (!previous?.current()) {
       const plan = this.planCurrent()
@@ -205,11 +206,13 @@ export class NumberingPersistenceService {
         this.baseline = { current, plan, enabled: settings.enabled, rules }
       }
     } else if (!settings.enabled) {
+      if (previous.enabled) this.maintenanceEpoch++
       this.writtenRows = undefined
       this.pendingStructure = false
       previous.enabled = false
       this.cancelEdit()
     } else if (!previous.enabled || previous.rules !== rules) {
+      this.maintenanceEpoch++
       if (!previous.enabled) {
         // Never inherit edit continuity across a period of unrestricted editing.
         const plan = this.planCurrent()
@@ -437,32 +440,6 @@ export class NumberingPersistenceService {
   }
 
   // ── planning / preview ─────────────────────────────────
-
-  /** Project only prefixes that automatic maintenance would add to a clean draft.
-   * A mixed document may have deliberate historical gaps. Never cover its source. */
-  pendingDecorations(headings: readonly { key: string; level: number }[], snapshot?: object) {
-    const settings = this.deps.getHeadingSettings()
-    const base = this.baseline
-    if (!this.live || this.writing || !base?.current() || !settings.enabled || settings.headingNumberingVisible === false
-      || !headings.length || base.plan.headings.some(h => h.detected) || !this.permitsMaintenance(this.getSettings())
-      || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return undefined
-
-    // The heading authority reuses its snapshot only while titles, keys and rules
-    // are unchanged. Ordinary body edits need no Markdown serialization or replan.
-    if (snapshot && base.preview?.snapshot === snapshot) return base.preview.decorations
-
-    // Use the live source and current per-heading exclusions, not the last editor frame.
-    const plan = this.planCurrent()
-    if (!plan || !base.current() || plan.headings.length !== headings.length
-      || plan.headings.some((h, i) => h.detected || h.level !== headings[i].level)) return undefined
-    const decorations = buildHeadingDecorationProjections(plan.headings.map((h, i) => ({
-      key: headings[i].key,
-      label: h.action === 'write' && h.title.trim() ? plan.ownership[h.identity].numberText : '',
-      labelGap: h.labelGap,
-    })))
-    if (snapshot) base.preview = { snapshot, decorations }
-    return decorations
-  }
 
   planCurrent(markdownOverride?: string): HeadingNumberPersistencePlan | null {
     const markdown = markdownOverride ?? this.deps.getMarkdown()
@@ -998,7 +975,8 @@ export class NumberingPersistenceService {
     options?: { markdown?: string; write?: boolean; reviewed?: readonly HeadingNumberPatch[] },
   ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
-    const markdown = options?.markdown ?? this.deps.getMarkdown()
+    const inputSource = this.deps.getMarkdown()
+    const markdown = options?.markdown ?? inputSource
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
     const settings = this.getSettings()
     const automatic = this.live && AUTOMATIC_SYNC_REASONS.has(reason)
@@ -1009,7 +987,18 @@ export class NumberingPersistenceService {
     if (mode !== 'source') {
       return this.skipped(reason, 'NOT_SOURCE_MODE', '当前存储模式不写入源码')
     }
+    const writeRevision = this.deps.automaticWriteRevision?.()
+    const maintenanceEpoch = this.maintenanceEpoch
     const original = this.deps.getHeadingSettings()
+    const automaticCurrent = () => {
+      if (!automatic) return true
+      const now = this.deps.getHeadingSettings()
+      return this.live && this.baseline?.current() && now.enabled && maintenanceEpoch === this.maintenanceEpoch &&
+        writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
+        automaticHeadingRules(now) === automaticHeadingRules(original) &&
+        this.permitsMaintenance(this.getSettings()) &&
+        (typeof document === 'undefined' || !document.body.classList.contains('typora-sourceview-on'))
+    }
     const headingSettings = reason === 'reviewed-repair' ? { ...original, enabled: true } : original
     if (headingSettings.enabled !== true) {
       return this.skipped(reason, 'NUMBERING_DISABLED', '标题编号已关闭，源码编号保持不变')
@@ -1018,6 +1007,7 @@ export class NumberingPersistenceService {
     const documentKey = this.deps.getDocumentKey()
     const active = this.captureSession()
     if (automatic && (!active() || this.isUndone(markdown))) return this.skipped(reason, 'STALE_OR_UNDONE', '文档已变化或已撤销')
+    if (!automaticCurrent()) return this.skipped(reason, 'STALE_POLICY', '自动维护状态已变化')
     const reviewed = options?.reviewed
     const plan = planHeadingNumberPersistence(markdown, headingSettings, {
       mode: 'source',
@@ -1046,6 +1036,9 @@ export class NumberingPersistenceService {
       }
     }
 
+    if (!active() || inputSource !== this.deps.getMarkdown() || !automaticCurrent()) {
+      return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
+    }
     if (!plan.changed) {
       if (automatic && this.baseline?.current()) this.baseline.plan = plan
       if (options?.write !== false) commitOwnership(markdown)
@@ -1079,7 +1072,7 @@ export class NumberingPersistenceService {
       return result
     }
     const record = policyOverride === 'adopt' ? this.trackOwnership(markdown, plan.nextMarkdown) : undefined
-    if (!active() || markdown !== this.deps.getMarkdown()) return this.skipped(reason, 'STALE_SOURCE', '文档已变化')
+    if (!active() || markdown !== this.deps.getMarkdown() || !automaticCurrent()) return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
     const caret = automatic ? captureHeadingCaret() : undefined
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (written && caret && active()) {
@@ -1234,7 +1227,8 @@ export class NumberingPersistenceService {
   private scheduleAutoSync(force = false): void {
     if (this.writing) return
     const revision = this.deps.automaticWriteRevision?.()
-    const blocked = () => revision === null || revision !== this.deps.automaticWriteRevision?.()
+    const epoch = this.maintenanceEpoch
+    const blocked = () => epoch !== this.maintenanceEpoch || revision === null || revision !== this.deps.automaticWriteRevision?.()
     if (blocked()) { this.cancelEdit(); this.pendingStructure = false; return }
     if (this.live) {
       if (!this.deps.getHeadingSettings().enabled || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return

@@ -98,6 +98,12 @@ const compiled = await build({ stdin: { contents: [
   "const facts = [resourceSummary(absent), ...documentPropertyActions({},absent), ...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false,
+  // The navigation contract imports its Typora adapter, but inventory never
+  // executes an action. Expose only the unavailable editor in this CLI build.
+  plugins: [{ name: 'contract-inventory-host', setup(build) {
+    build.onResolve({ filter: /^typora$/ }, () => ({ path: 'editor', namespace: 'contract-inventory-host' }))
+    build.onLoad({ filter: /^editor$/, namespace: 'contract-inventory-host' }, () => ({ contents: 'export const editor = undefined' }))
+  } }],
   // The data URL has no filesystem base for bundled CommonJS dependencies (yaml).
   banner: { js: `import { createRequire } from 'node:module'; const require = createRequire(${JSON.stringify(import.meta.url)});` },
 })

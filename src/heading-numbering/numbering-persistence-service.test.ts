@@ -40,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { automaticWriteRevision?: () => number | null; documentStyle?: boolean; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
+  options: { automaticWriteRevision?: () => number | null; documentStyle?: boolean; beforeOverrides?: () => void; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -69,7 +69,7 @@ function createHarness(
     getMarkdown: () => markdown,
     getHeadingSettings: () => headingSettings(options.heading),
     shouldUseAdaptiveDocumentStyle: () => options.documentStyle === true,
-    getSourceOverrideEntries: () => ({ entries: [], counterPolicy: 'skip' }),
+    getSourceOverrideEntries: () => { options.beforeOverrides?.(); return { entries: [], counterPolicy: 'skip' } },
     getActiveFilePath: () => filePath,
     reloadContentPreservingUndo: (next: string) => {
       if (options.failWrite) throw new Error('EDITOR_WRITE_UNAVAILABLE')
@@ -516,49 +516,83 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual(['# Next\n## 1. Other\n## 2. Added'])
   })
 
-  it('previews the same hierarchy that save writes, without editing or double numbering', () => {
-    const draft = '# Title\n## First\n### Nested\n## Second'
-    const h = createHarness(draft)
-    const rows = [1, 2, 3, 2].map((level, i) => ({ key: 'h' + i, level }))
+  const modes = [
+    { enabled:false, headingNumberingVisible:false },
+    { enabled:false, headingNumberingVisible:true },
+    { enabled:true, headingNumberingVisible:false },
+    { enabled:true, headingNumberingVisible:true },
+  ]
+  const transitions = modes.flatMap((from, i) => modes.flatMap((to, j) => {
+    const keys = (['enabled','headingNumberingVisible'] as const).filter(k => from[k] !== to[k])
+    return (keys.length === 2 ? [keys, [...keys].reverse(), []] : [keys]).map(order => ({
+      name: 'S' + i.toString(2).padStart(2,'0') + ' to S' + j.toString(2).padStart(2,'0') + ' ' + (order.join(',') || 'atomic'), from, to, order,
+    }))
+  }))
+
+  it.each(transitions)('keeps actual numbers and gates maintenance with $name', ({ from, to, order }) => {
+    const original = '# Book\r\n\r\n## 1. Existing\r\n\r\n~~~md\r\n## Example\r\n~~~'
+    const heading = { ...from }
+    const h = createHarness(original, { heading })
     h.service.bindEditor()
-    const preview = h.service.pendingDecorations(rows)
-    expect(preview?.map(p => p.label)).toEqual(['', '1.', '1.1', '2.'])
-    expect(preview?.map(p => p.gap)).toEqual(['none', 'space', 'space', 'space'])
-    expect(h.service.pendingDecorations(rows.slice(1))).toBeUndefined()
-    expect(h.service.pendingDecorations([...rows].reverse())).toBeUndefined()
-    expect(h.markdown()).toBe(draft)
+    if (order.length) {
+      for (const key of order) { heading[key] = to[key]; h.service.refreshEditor() }
+    } else { Object.assign(heading,to); h.service.refreshEditor() }
+    vi.advanceTimersByTime(1200)
+    expect(h.markdown()).toBe(original)
     expect(h.writes).toEqual([])
-    h.fireSave()
-    expect(h.writes).toEqual(['# Title\n## 1. First\n### 1.1 Nested\n## 2. Second'])
-    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    expect(h.service.planCurrent()?.headings[1].detected?.raw).toBe('1. ')
+    const next = original + '\r\n\r\n## Added'
+    h.setMarkdown(next); h.fireEdit(); vi.advanceTimersByTime(1200)
+    expect(h.markdown()).toBe(to.enabled ? next.replace('## Added','## 2. Added') : next)
+    expect(h.writes).toHaveLength(to.enabled ? 1 : 0)
+    h.service.dispose()
   })
 
-  it('never projects over source prefixes, historical gaps, opt-outs or a stale document', () => {
-    const rows = [{ key: 'a', level: 2 }, { key: 'b', level: 2 }]
-    const draft = '## First\n## Next'
-    for (const prefix of ['1.', '9.', '1. 1.']) {
-      const h = createHarness('## ' + prefix + ' First\n## Next')
-      h.service.bindEditor()
-      expect(h.service.pendingDecorations(rows)).toBeUndefined()
-    }
-    for (const heading of [{ enabled: false }, { headingNumberingVisible: false }]) {
-      const h = createHarness(draft, { heading })
-      h.service.bindEditor()
-      expect(h.service.pendingDecorations(rows)).toBeUndefined()
-    }
-    const h = createHarness(draft)
+  it('invalidates the calculated write if maintenance closes while the task reads its rules', () => {
+    const heading = { enabled:true }
+    let disableDuringPlanning = false
+    const original = '# Book\n## 1. Existing'
+    const h = createHarness(original, { heading, beforeOverrides: () => {
+      if (disableDuringPlanning) heading.enabled = false
+    } })
     h.service.bindEditor()
-    h.service.setSettings({ syncTiming: 'manual' })
-    expect(h.service.pendingDecorations(rows)).toBeUndefined()
-    h.service.setSettings({ syncTiming: 'save', existingNumberPolicy: 'detect-only' })
-    expect(h.service.pendingDecorations(rows)).toBeUndefined()
-    h.service.setSettings({ existingNumberPolicy: 'adaptive' })
-    expect(h.service.pendingDecorations(rows)?.[1].label).toBe('2.')
-    h.setMarkdown('## 1. First\n## Next')
-    expect(h.service.pendingDecorations(rows)).toBeUndefined()
-    h.setMarkdown(draft); h.setDocumentKey('other.md')
-    expect(h.service.pendingDecorations(rows)).toBeUndefined()
+    const next = original + '\n## Added'
+    h.setMarkdown(next); h.fireEdit()
+    disableDuringPlanning = true
+    vi.advanceTimersByTime(1200)
+    expect(h.markdown()).toBe(next)
     expect(h.writes).toEqual([])
+  })
+
+  it('never commits an old plan after maintenance closes and immediately reopens', () => {
+    const heading = { enabled:true }
+    let toggleDuringPlanning = false
+    const original = '# Book\n## 1. Existing'
+    const h = createHarness(original, { heading, beforeOverrides: () => {
+      if (!toggleDuringPlanning) return
+      toggleDuringPlanning = false
+      heading.enabled = false; h.service.refreshEditor()
+      heading.enabled = true; h.service.refreshEditor()
+    } })
+    h.service.bindEditor()
+    const next = original + '\n## Added'
+    h.setMarkdown(next)
+    toggleDuringPlanning = true
+    expect(h.service.runSync('auto-edit').status).toBe('SKIPPED')
+    expect(h.markdown()).toBe(next)
+    expect(h.writes).toEqual([])
+    h.service.dispose()
+  })
+
+  it('keeps uncommitted numbering out of the actual-number model in all four modes', () => {
+    for (const enabled of [false, true]) for (const headingNumberingVisible of [false, true]) {
+      const h = createHarness('# Book\n## First\n### Nested', { heading: { enabled, headingNumberingVisible } })
+      h.service.bindEditor()
+      expect(h.service.planCurrent()?.headings.map(row => row.detected)).toEqual([null, null, null])
+      expect(h.writes).toEqual([])
+      h.fireSave()
+      expect(h.writes).toEqual(enabled ? ['# Book\n## 1. First\n### 1.1 Nested'] : [])
+    }
   })
 
   it('numbers an unnumbered draft on save, respecting opt-outs and abandoned sessions', () => {

@@ -48,7 +48,6 @@ import {
 // auto-numbering EFFECTIVENESS authority (reuses THIS service's effective
 // settings + the numbering engine; never a second level/config rule).
 import type { HeadingDescriptor } from './heading-types'
-import type { HeadingDecorationProjection } from './heading-decoration-projection-v514-r4'
 import {
   buildHeadingAutoNumberEffectivenessFacts,
   isAutoNumberingEffectiveForHeading,
@@ -77,7 +76,7 @@ import { changeHeadingOverrides } from './heading-override-resolution'
 import { HeadingOverrideStore } from './heading-override-store'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
-import { bindOutlineMenu } from './outline-toolbar-controller'
+import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 import { registerOutlineClickForensic } from './outline-click-forensic'
 import * as logger from '../core/logger'
 import { recordRuntimeAudit, snapshotHeadingCollection, snapshotConfigSource } from './runtime-audit'
@@ -470,7 +469,6 @@ export interface ServiceContext {
   /** P0 — changes whenever the active editor/document lease changes. */
   getDocumentEpoch?: () => string | number
   getSourceRevision?: () => number
-  pendingHeadingDecorations?: (snapshot: HeadingNumberingSnapshot) => HeadingDecorationProjection[] | undefined
   reconcileClearHistory?: (root: Element, changes: readonly MutationRecord[]) => void
   /** Optional: replace editor content with undo support. */
   reloadContent?: (markdown: string) => void
@@ -4110,12 +4108,12 @@ export class HeadingNumberingService {
 
       this.lastSnapshot = this.adapter.createHeadingSnapshot(headings)
       this.adapter.clearSourceNumberMasks()
-      const pending = this.ctx.pendingHeadingDecorations?.(numberingSnapshot)
-      const labels = pending?.map(p => p.label) ?? headings.map(() => '')
-      if (pending) this.adapter.reconcileHeadingDecorations(pending, headingEls)
-      else this.adapter.clearNumbering('labels', headingEls)
-      this.outlineController.syncAfterRefresh(key ?? '', headings, labels, pending?.map(p => p.gap), pending)
-      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }, i) => ({ element, label: labels[i], gap: pending?.[i].gap })))
+      // Typora already renders the committed source in all three views.
+      // The numbering snapshot is a calculation, never a substitute for that source.
+      const labels = headings.map(() => '')
+      this.adapter.clearNumbering('labels', headingEls)
+      this.outlineController.syncAfterRefresh(key ?? '', headings, labels)
+      this.publishEffectiveHeadingLabels(headingBindings.map(({ element }) => ({ element, label: '' })))
       if ((reason === 'initial-load' || reason === 'file-open') && isRuntimeAuditConsoleRequested()) {
         try { diagnoseHeadingChain(headings, this.s) } catch { /* diagnostic only */ }
       }

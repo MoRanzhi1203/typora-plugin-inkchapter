@@ -1,4 +1,8 @@
-::highlight(inkchapter-heading-prefix) { color: transparent; text-shadow: none; }
+@media screen {
+  body:not(.typora-sourceview-on) :is(#write, #outline-content) [data-inkchapter-hidden-heading-prefix] {
+    display: none !important;
+  }
+}
 
 /* The preview shares ::before with Typora's focused H3–H6 level badge.
  * Keep the number inline and styled like the title even when the caret enters it. */

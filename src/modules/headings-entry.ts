@@ -2,7 +2,7 @@ import { DocumentPropertiesSession } from './document-properties-session'
 import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
 import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
-import { bindOutlineMenu } from '../heading-numbering/outline-toolbar-controller'
+import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 import { saveHeadingSwitches } from '../heading-numbering/heading-numbering-scope-store'
 import { editor } from 'typora'
 import { HeadingDomAdapter } from '../infrastructure/heading-dom-adapter'
@@ -74,16 +74,14 @@ export const activate: PackageFeature = (host, scope) => {
     persistence.refreshStructure(items)
     const headings = items.map(({ key, text, level }) => ({ key, text, level }))
     adapter.clearSourceNumberMasks()
-    const pendingLabels = persistence.pendingDecorations(headings)
-    const labels = pendingLabels?.map(p => p.label) ?? headings.map(() => '')
-    if (pendingLabels) adapter.reconcileHeadingDecorations(pendingLabels, elements)
-    else adapter.clearNumbering('labels', elements)
+    const labels = headings.map(() => '')
+    adapter.clearNumbering('labels', elements)
     const positions = {} as Record<HeadingLevel, HeadingLevelPosition>
     for (const level of HEADING_LEVELS) positions[level] = config.levels[level]?.position ?? DEFAULT_HEADING_LEVEL_POSITION
     adapter.applyHeadingNumberPositions(positions, elements)
     outline.syncDocumentContext(id, 'heading-module')
-    outline.syncAfterRefresh(id, headings, labels, pendingLabels?.map(p => p.gap), pendingLabels)
-    toc.sync(elements.map((element, i) => ({ element, label: labels[i], gap: pendingLabels?.[i].gap })))
+    outline.syncAfterRefresh(id, headings, labels)
+    toc.sync(elements.map(element => ({ element, label: '' })))
   }
   const schedule = () => {
     if (pending !== undefined || scope.signal.aborted) return

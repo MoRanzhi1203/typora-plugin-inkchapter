@@ -1,4 +1,4 @@
-import { bindOutlineMenu } from '../heading-numbering/outline-toolbar-controller'
+import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 import type { SourceLease } from '../infrastructure/document-source-transaction'
 import { TocNumberingController, type TocHeadingTarget } from '../navigation/toc-numbering-controller'
 import { startTocNavigation, type TocNavigationSettings } from '../navigation/toc-numbering-lifecycle'

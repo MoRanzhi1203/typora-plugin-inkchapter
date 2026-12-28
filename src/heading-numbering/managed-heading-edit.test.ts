@@ -92,7 +92,7 @@ it('blocks prefix damage only; keeps native editing, IME, history, selection and
   expect(allowed(key('Delete'), 0)).toBe(true)
 })
 
-it('masks only a parsed nested label in the editor, outline and TOC, leaving malformed source alone', () => {
+it('locates a verified nested label and its dedicated source gap in the editor, outline and TOC, leaving malformed source alone', () => {
   const md = '# Report\n## **_1._** Intro\n## **2. unfinished'
   const plan = planHeadingNumberPersistence(md, { enabled: true, numberingStart: 'h2',
     preset: 'decimal-hierarchical', maxDepth: 6, levels: getPresetLevels('decimal-hierarchical') },
@@ -102,7 +102,7 @@ it('masks only a parsed nested label in the editor, outline and TOC, leaving mal
     '<div id="outline-content"><span class="outline-label" data-ref="x">1. Intro</span></div>'
   const before = document.body.innerHTML
   const ranges = sourceHeadingRanges(plan, document)
-  expect(ranges.map(r => r.toString())).toEqual(['1.', '1.', '1.'])
+  expect(ranges.map(r => r.toString())).toEqual(['1.', ' ', '1. ', '1. '])
   expect(document.body.innerHTML).toBe(before)
   expect(plan.nextMarkdown).toBe(md)
 })
