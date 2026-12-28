@@ -12,6 +12,7 @@ export interface Replica {
   hash?: string
   blob?: string
   commit?: string
+  modified?: number
   available: boolean
 }
 export interface Relation {

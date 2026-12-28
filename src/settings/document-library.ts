@@ -13,7 +13,8 @@ const errors:Record<string,string> = {
   REMOTE_READ_ONLY:'仓库只读或未获写入授权。', CANCELLED:'已取消，请核对已完成的步骤。',
   VISIBILITY_CHANGED:'仅支持已核实的公开仓库。', OFFLINE:'本目录暂无离线缓存。', INVALID_PATH:'路径不安全或越界。',
   UNSAVED:'请先在 Typora 保存并确认当前文档。', UNSAFE_CONTENT:'检测到凭据、私有路径或不安全内容，操作已停止。',
-  ASSET_MISSING:'存在无法解析的图片，请检查资源。', BUSY:'另一个操作仍在进行，请查看恢复记录。',
+  HOST_PATH_LIMIT:'图片或文档路径超出宿主限制。请缩短目录、选择较深的库根或下载到更短的路径。',
+  ASSET_MISSING:'缺少关联图片。同步不会自动公开新图片，请确认后用“同步项目资源”上传。', BUSY:'另一个操作仍在进行，请查看恢复记录。',
   GITHUB_WRITE_UNKNOWN:'写入结果不明，请先刷新核对。', STALE_PLAN:'内容或配置已变化，请重新选择。',
 }
 export function message(e:unknown) {
@@ -54,12 +55,13 @@ export class LibraryCenter {
   private readonly search = element('input')
   private readonly state = select({ '':'所有状态',...labels })
   private readonly sort = select({ name:'文件名',modified:'最近修改' },'name')
-  private readonly crumbs = element('nav')
+  private readonly crumbs = element('div')
   private readonly list = element('div')
   private readonly count = element('span')
   private readonly tools = element('div')
   private operation?:AbortController
   private start = 0
+  private offline = false
   rows:DocumentRow[] = []
   folders:string[] = []
   folder = ''
@@ -68,9 +70,12 @@ export class LibraryCenter {
   constructor(readonly service:Libraries, private closed:()=>void) {
     this.root.className = 'ic-document-library'
     this.root.setAttribute('aria-label','Markdown 文档库')
-    const title = element('header'), top = element('div'), filters = element('div'), footer = element('footer')
+    const title = element('div'), top = element('div'), filters = element('div'), footer = element('div')
+    title.className = 'ic-doc-title'
+    this.crumbs.className = 'ic-doc-path'
+    footer.className = 'ic-doc-footer'
     this.search.type = 'search'
-    this.search.placeholder = '搜索当前目录的文件名或路径'
+    this.search.placeholder = '搜索名称或路径'
     this.selector.setAttribute('aria-label','文档库')
     this.state.setAttribute('aria-label','同步状态')
     this.sort.setAttribute('aria-label','排序')
@@ -82,17 +87,37 @@ export class LibraryCenter {
     top.append(this.selector,button('添加',() => this.configure()),this.tools)
     filters.append(this.search,this.state,this.sort)
     for (const field of [this.search,this.state,this.sort]) field.oninput = () => { this.start = 0; this.render() }
+    this.sort.onchange = () => {
+      if (this.sort.value !== 'modified' || this.offline || !this.library) return
+      const lib = this.library, rows = this.rows
+      this.run(async signal => {
+        const store = await this.service.remote(lib,signal)
+        for (const row of rows) {
+          if (this.rows !== rows || signal.aborted) return
+          if (row.modified || row.state === 'deleted') continue
+          if (store.head !== row.head) throw Error('REMOTE_CONFLICT')
+          const [revision] = await store.history(row.path,1)
+          if (!revision) continue
+          const modified = Date.parse(revision.date)
+          await this.service.rememberDate(row,modified)
+          row.modified = modified
+        }
+        this.render()
+      })
+    }
     this.selector.onchange = () => this.choose(this.selector.value)
     footer.append(this.count,button('清空选择',() => { this.selection.clear(); this.render() }),
       button('取消任务',() => this.operation?.abort()))
     this.root.append(title,top,filters,this.crumbs,this.list,this.controls,this.detail,footer,this.notice)
     this.root.onkeydown = e => { e.stopPropagation(); if (e.key === 'Escape') this.detail.childElementCount ? this.detail.replaceChildren() : this.close() }
     document.body.append(this.root)
+    document.body.classList.add('ic-documents-open')
     this.choose(this.service.list()[0]?.id)
   }
   close() {
     this.operation?.abort()
     this.root.remove()
+    document.body.classList.remove('ic-documents-open')
     this.selection.clear()
     this.closed()
   }
@@ -103,6 +128,7 @@ export class LibraryCenter {
     this.notice.textContent = '处理中…'
     void task(operation.signal).catch(e => { this.notice.textContent = message(e) }).finally(() => {
       this.operation = undefined
+      if (!this.root.isConnected) return
       this.root.removeAttribute('aria-busy')
       if (this.notice.textContent === '处理中…') this.notice.textContent = '操作完成'
       this.actions?.()
@@ -111,6 +137,8 @@ export class LibraryCenter {
   private choose(id?:string) {
     const libs = this.service.list()
     this.library = libs.find(lib => lib.id === id)
+    this.search.value = ''
+    this.state.value = ''
     this.selector.replaceChildren()
     for (const lib of libs) {
       const option = element('option',lib.name+' · '+lib.owner+'/'+lib.repository)
@@ -119,6 +147,7 @@ export class LibraryCenter {
     }
     this.selector.value = id ?? ''
     this.folder = ''
+    this.offline = false
     this.rows = []
     this.folders = []
     this.detail.replaceChildren()
@@ -173,6 +202,13 @@ export class LibraryCenter {
     const page = await this.service.browse(lib,folder,signal,offline)
     if (this.library !== lib || signal.aborted || !this.root.isConnected) return
     this.library = this.service.get(lib.id)
+    this.offline = offline
+    for (const [key,item] of this.selection) {
+      if (item.library !== lib.id || item.path.split('/').slice(0,-1).join('/') !== folder) continue
+      const fresh = page.rows.find(row => row.id === item.id && row.path === item.path)
+      if (fresh && fresh.version === item.version) this.selection.set(key,fresh)
+      else this.selection.delete(key)
+    }
     this.rows = page.rows
     this.folders = page.folders
     this.folder = folder
@@ -195,11 +231,11 @@ export class LibraryCenter {
         this.choose(this.service.list()[0]?.id)
       })))
     }))
-    const open = (dir:string) => this.run(signal => this.load(dir,signal))
+    const open = (dir:string) => this.run(signal => this.load(dir,signal,this.offline))
     const where = element('span',lib.branch+' / '+[lib.root,this.folder].filter(Boolean).join('/')+' · 公开 · '+(lib.writable?'可写':'只读'))
     where.title = where.textContent ?? ''
     this.crumbs.append(button('上级',() => open(this.folder.split('/').slice(0,-1).join('/')),this.folder ? '' : '已在库根目录'),
-      where,button('刷新',() => open(this.folder)),button('离线',() => this.run(signal => this.load(this.folder,signal,true))))
+      where,button('刷新',() => this.run(s => this.load(this.folder,s))),button('离线',() => this.run(signal => this.load(this.folder,signal,true))))
     const rows = filterDocuments(this.rows,this.search.value,this.state.value,this.sort.value === 'name'?'name':'modified')
     for (const name of this.folders) this.list.append(button('目录 / '+name,() => open([this.folder,name].filter(Boolean).join('/'))))
     if (!rows.length) this.list.append(element('p','当前列表没有匹配的 Markdown 文档。'))

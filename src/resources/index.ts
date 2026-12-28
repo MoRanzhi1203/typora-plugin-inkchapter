@@ -11,6 +11,7 @@ interface Operation {
   kind:string
   target:string
   started:number
+  pid?:number
   done:string[]
   state:'running'|'failed'|'cancelled'|'complete'
   error?:string
@@ -24,7 +25,7 @@ export interface Catalog<T> {
   data:T
 }
 
-const known = /^(?:GITHUB_(?:LIMIT|AUTH|BRANCH|NETWORK_ERROR|TIMEOUT|RESOURCE|REPOSITORY|DIRECTORY|WRITE_UNKNOWN|READ_DENIED|RESPONSE_TOO_LARGE)|LOCAL_CONFLICT|REMOTE_CONFLICT|INVALID_PATH|LIMIT_EXCEEDED|ACCESS_UNVERIFIED|CANCELLED|REMOTE_READ_ONLY|READBACK_FAILED|VISIBILITY_CHANGED|MISSING_FILE|UNSUPPORTED_MARKDOWN_ENCODING|STALE_PLAN|UNSAFE_CONTENT|ASSET_MISSING|NOT_CONNECTED|INDEX_INVALID|INDEX_BUSY|UNSAVED|INVALID_REQUEST|UNSUPPORTED_IMAGE|CONFLICT|OFFLINE|PARTIAL|BUSY)$/
+const known = /^(?:GITHUB_(?:LIMIT|AUTH|BRANCH|NETWORK_ERROR|TIMEOUT|RESOURCE|REPOSITORY|DIRECTORY|WRITE_UNKNOWN|READ_DENIED|RESPONSE_TOO_LARGE)|LOCAL_CONFLICT|REMOTE_CONFLICT|INVALID_PATH|HOST_PATH_LIMIT|LIMIT_EXCEEDED|ACCESS_UNVERIFIED|CANCELLED|REMOTE_READ_ONLY|READBACK_FAILED|VISIBILITY_CHANGED|MISSING_FILE|UNSUPPORTED_MARKDOWN_ENCODING|STALE_PLAN|UNSAFE_CONTENT|ASSET_MISSING|NOT_CONNECTED|INDEX_INVALID|INDEX_BUSY|UNSAVED|INVALID_REQUEST|UNSUPPORTED_IMAGE|CONFLICT|OFFLINE|PARTIAL|BUSY)$/
 export function errorCode(error:unknown) {
   const reason = error instanceof Error ? error.message : ''
   if (known.test(reason)) return reason
@@ -68,7 +69,7 @@ export class ResourceIndex<T> {
       if (draft.operations.some(item => item.state === 'running' && item.target === target)) throw Error('BUSY')
       const completed = draft.operations.filter(item => item.state === 'complete').slice(-49)
       draft.operations = [...draft.operations.filter(item => item.state !== 'complete'),...completed,
-        { id,kind,target,started:Date.now(),state:'running',done:[] }]
+        { id,kind,target,started:Date.now(),pid:process.pid,state:'running',done:[] }]
     })
     const update = (apply:(item:Operation)=>void) => this.change(draft => {
       const item = draft.operations.find(row => row.id === id)
@@ -95,6 +96,11 @@ export class ResourceIndex<T> {
     await this.change(draft => {
       const item = draft.operations.find(op => op.id === id)
       if (!item) throw Error('STALE_PLAN')
+      if (item.state === 'running' && item.pid) {
+        let alive = true
+        try { process.kill(item.pid,0) } catch (error) { alive = (error as NodeJS.ErrnoException).code !== 'ESRCH' }
+        if (alive) throw Error('BUSY')
+      }
       item.state = 'complete'
     })
   }

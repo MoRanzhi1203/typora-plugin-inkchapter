@@ -4,7 +4,6 @@ import * as os from 'os'
 import * as path from 'path'
 import { bindBuiltins } from '../core/module-runtime'
 import type { ModuleSpec } from '../core/module-runtime'
-import catalog from '../modules/catalog.json'
 import { CapabilityRegistry } from '../core/capability-registry'
 import { ImageAssetIndex } from '../image-management/image-asset-index'
 import { contentsBody } from '../image-management/github-connection-test'
@@ -88,6 +87,7 @@ it('persists a partial operation without exception text and blocks simultaneous 
   await expect(index.transaction('upload','same',controller.signal,async done => {
     await done('image-1')
     expect(another.read().operations[0].state).toBe('running')
+    await expect(another.acknowledge(another.read().operations[0].id)).rejects.toThrow('BUSY')
     await expect(another.transaction('sync','same',controller.signal,async () => 1)).rejects.toThrow('BUSY')
     throw Error('synthetic sensitive data')
   })).rejects.toThrow()
@@ -131,7 +131,8 @@ it('exposes a revocable, aggregate-only local contract under a separate permissi
 
 it('mounts the production GitHub dependency closure before offering resource actions',() => {
   const registry = new CapabilityRegistry()
-  const close = bindBuiltins(registry,catalog as ModuleSpec[],new Set(['workspace','editor']),
+  const catalog:ModuleSpec[] = JSON.parse(fs.readFileSync('src/modules/catalog.json','utf8'))
+  const close = bindBuiltins(registry,catalog,new Set(['workspace','editor']),
     { library:[],github:[resourceSummary(() => [])] },() => () => {})
   expect(registry.discover(() => true).items.map(row => row.id)).toEqual(['resource.summary'])
   close()

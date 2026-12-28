@@ -2,7 +2,7 @@ import * as path from 'path'
 import { batch } from '../resources/batch'
 import { Documents, markdown } from '../resources/documents'
 import type { Host } from '../resources/documents'
-import { planAssets } from '../resources/assets'
+import { associate, inspectRemote, planAssets } from '../resources/assets'
 import type { PublicUpload } from '../resources/assets'
 import { documentKey } from '../resources/libraries'
 import type { DocumentRow } from '../resources/libraries'
@@ -39,9 +39,9 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
       const result = await batch(items,signal,item => perform(item,signal),p => {
         notice.textContent = '共 '+p.total+' · 成功 '+p.successful.length+' · 失败 '+p.failed.length+' · 跳过 '+p.skipped.length
       })
-      const summary = notice.textContent
+      let summary = notice.textContent
       if (!signal.aborted && center.library) {
-        try { await center.load(center.folder,signal) } catch { notice.textContent = summary+' · 刷新失败' }
+        try { await center.load(center.folder,signal) } catch { summary += ' · 刷新失败' }
       }
       center.selection.clear()
       center.render()
@@ -98,7 +98,7 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
           })),button('恢复此版',() => confirm('以历史内容新增一次公开提交，不覆盖本地工作副本。',async next => {
             await sync.restore(row,store,item,next)
             await center.load(center.folder,next)
-          })),back())
+          }),service.get(row.library).writable ? '' : '只读仓库'),back())
       })))
     }
     if (page > 1) section.append(button('上一页',() => center.run(s => versions(row,s,page-1))))
@@ -114,7 +114,7 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
       if (copy[key] === undefined) continue
       const title = { local:'用本地更新远端',remote:'用远端更新本地',merged:'将合并结果写入两端' }[key]
       detail.append(button(title,() => confirm(title+'？三份原始内容保留在恢复区。',async s => {
-        await sync.resolve(row,key,s)
+        await sync.resolve(row,key,s,copy)
         await center.load(center.folder,s)
       })))
     }
@@ -131,12 +131,24 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
       confirm((copyOnly?'公开复制到 ':'公开复制并校验后删除源文档，目标为 ')+lib.name+' / '+input+'，共 '+rows.length+' 项。保留源图片。',
         many(jobs,x => x.file,async ({ row,file },s) => { await docs.move(row,{ lib,file },s,copyOnly) }))
     }
-    detail.replaceChildren(target,field,button('复制',() => prepare(true)),button('移动或重命名',() => prepare(false)),back())
+    const copy = button('复制',() => prepare(true)), move = button('移动或重命名',() => prepare(false))
+    const update = () => {
+      const blocked = !service.get(target.value).writable
+      copy.disabled = blocked
+      move.disabled = blocked || rows.some(row => !service.get(row.library).writable)
+      copy.title = blocked ? '目标库只读' : '复制'
+      move.title = move.disabled ? '源库和目标库都需要写权限' : '移动或重命名'
+    }
+    target.onchange = update
+    update()
+    detail.replaceChildren(target,field,copy,move,back())
   }
   center.actions = () => {
     const rows = Array.from(center.selection.values()), row = rows[0], lib = center.library
     const one = rows.length === 1 ? '' : '请仅选择一篇文档'
     const some = rows.length ? '' : '请先选择文档'
+    const readOnly = rows.some(item => !service.get(item.library).writable) ? '所选文档包含只读仓库' : ''
+    const deleted = rows.some(item => item.state === 'deleted') ? '远端文档已删除，工作副本保留在本机' : ''
     const writable = lib?.writable ? '' : '请先刷新并确认公开仓库写权限'
     const file = element('input')
     file.type = 'file'
@@ -152,15 +164,15 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
     const download = button('下载',() => center.run(async s => {
       const folder = await host.folder()
       if (folder) await many(rows,leaf,async (item,signal) => { await docs.download(item,signal,folder) })(s)
-    }),some)
+    }),some || deleted)
     const synch = button('同步',() => confirm('将 '+rows.length+' 篇工作副本与公开仓库同步。已保存的本地修改会公开提交。双端变化将暂停。',many(rows,leaf,async (item,s) => {
       const status = await sync.sync(item,s)
       if (status === 'conflict' || status === 'remote' || status === 'deleted') throw Error('CONFLICT')
-    })),some || (rows.some(x => !docs.work(x))?'请先打开为工作副本':''))
+    })),some || deleted || (rows.some(x => !docs.work(x))?'请先打开为工作副本':''))
     const history = button('版本',() => center.run(s => versions(row,s)),one)
-    const change = button('移动 / 改名',() => move(rows),some)
+    const change = button('移动 / 改名',() => move(rows),some || deleted)
     const remove = button('删除',() => confirm('删除 '+rows.map(x => service.get(x.library).name+'/'+x.path).join('、')+
-      ' 的远端文档？保留所有图片和本地工作副本。',many(rows,leaf,(x,s) => docs.remove(x,s))),some)
+      ' 的远端文档？保留所有图片和本地工作副本。',many(rows,leaf,(x,s) => docs.remove(x,s))),some || deleted || readOnly)
     const more = button('更多',() => {
       const work = docs.work(row)
       const link = (copy:boolean) => center.run(async signal => {
@@ -180,25 +192,28 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
     const inspect = button('检查资源',() => center.run(async signal => {
       const info = element('section')
       for (const item of rows) {
-        const entry = service.index.find({ id:item.id })[0]
+        const { lib,store } = await docs.current(item,signal)
         const work = docs.work(item)
         const state = work ? (await sync.inspect(item,signal)).state : item.state
         const rev = (await sync.versions(item,signal)).items[0]
         item.modified = rev && Date.parse(rev.date)
+        if (item.modified) await service.rememberDate(item,item.modified)
         item.state = state
         const text = markdown(await docs.content(item,signal))
-        const refs = planAssets(text,path.resolve('synthetic.md')).rows
+        const plan = await inspectRemote(text,item.path,store,signal)
+        await associate(service.index,item.id,lib,item.path,plan,'original')
+        const refs = plan.rows
         item.images = refs.length
         info.append(element('strong',leaf(item)+' · '+labels[state]+' · '+refs.length+' 图'))
         for (const { link } of refs) {
-          const known = entry?.relations.find(x => x.reference === link.reference)
-          info.append(element('p',link.reference+' · '+(known?.remote?'已验证':link.form === 'inline'?'内嵌':'未核验')))
+          const state = link.remote ? '已验证' : link.available ? '内嵌' : link.form === 'url' ? '外部地址未加载' : '不可用'
+          info.append(element('p',link.reference+' · '+state+(link.duplicate?' · 重复引用':'')))
         }
       }
       info.append(back())
       detail.replaceChildren(info)
       center.render()
-    }),some)
+    }),some || deleted)
     controls.replaceChildren(file,button('上传当前稿',() => center.run(async () => upload([host.current()])),writable),
       button('选择文件',() => file.click(),writable),open,download,synch,history,inspect,change,more,remove)
   }

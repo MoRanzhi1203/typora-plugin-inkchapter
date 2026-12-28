@@ -16,12 +16,17 @@
   box-shadow: 0 10px 40px #0002;
   user-select: text;
   overflow: auto;
-  > header, > nav, > footer, > div:not(.ic-doc-rows, .ic-doc-detail), form, > div > div {
+  > div:not(.ic-doc-rows, .ic-doc-detail), form, > div > div {
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
     align-items: center;
   }
+  input[hidden] { display: none !important; }
+  .ic-doc-title { padding-bottom: 6px; border-bottom: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
+  .ic-doc-path > span { font-size: 12px; opacity: .8; }
+  .ic-doc-footer { font-variant-numeric: tabular-nums; }
+  .ic-doc-actions { padding-top: 6px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); }
   strong { font-size: 15px; margin-right: auto; }
   span, select, input:not([type=checkbox]) { min-width: 0; flex: 1; }
   span, button, select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -62,3 +67,8 @@
   &[aria-busy=true] output { border-left: 3px solid currentColor; padding-left: 8px; }
 }
 @media print { .ic-document-library { display: none !important; } }
+
+@media screen and (min-width: 760px) {
+  body.ic-documents-open content { right: min(468px, 50vw) !important; }
+  .ic-document-library { width: min(440px, calc(50vw - 24px)); }
+}

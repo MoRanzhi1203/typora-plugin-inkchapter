@@ -4,7 +4,7 @@ import * as path from 'path'
 import * as os from 'os'
 import { gitBlob } from '../image-management/github-resources'
 import { asBytes, digest } from '../infrastructure/document-version-io'
-import { Documents, markdown, safeContent } from './documents'
+import { Documents, managedStatus, markdown, safeContent, workingFile } from './documents'
 import { Libraries } from './libraries'
 import type { Connect, LibraryInput } from './libraries'
 import { planAssets, deliver } from './assets'
@@ -161,4 +161,62 @@ it('accounts for successful, failed and skipped records without leaking errors',
     if (i === 2) { controller.abort(); throw Error('sensitive') }
   },()=>{})
   expect(result).toEqual({ total:3,successful:[1],failed:[{ item:2,reason:'CANCELLED' }],skipped:[3] })
+})
+
+it('pulls checked images before a remote edit and never publishes a missing or divergent local image',async () => {
+  const { docs,row,values,sync } = await setup()
+  const local = await docs.open(row,signal)
+  const next = source+'![图](new.png)\r\n'
+  values.set(file,Buffer.from(next))
+  await expect(sync.sync(row,signal)).rejects.toThrow('ASSET_MISSING')
+  expect(fs.readFileSync(local,'utf8')).toBe(source)
+  values.set('项目/new.png',Buffer.from(pixel,'base64'))
+  expect(await sync.sync(row,signal)).toBe('clean')
+  const image = path.join(path.dirname(local),'new.png')
+  expect(fs.readFileSync(image).toString('base64')).toBe(pixel)
+  fs.writeFileSync(image,'other')
+  fs.appendFileSync(local,'local')
+  await expect(sync.sync(row,signal)).rejects.toThrow('LOCAL_CONFLICT')
+  expect(values.get(file)?.toString()).toBe(next)
+  expect(fs.readFileSync(image,'utf8')).toBe('other')
+  expect(fs.readFileSync(local,'utf8')).toBe(next+'local')
+})
+it('rejects a replaced conflict preview even when the newer proof itself is consistent',async () => {
+  const { docs,row,values,sync } = await setup()
+  const local = await docs.open(row,signal)
+  fs.writeFileSync(local,source+'local')
+  values.set(file,Buffer.from(source+'remote'))
+  expect(await sync.sync(row,signal)).toBe('conflict')
+  const preview = await sync.conflict(row)
+  values.set(file,Buffer.from(source+'later'))
+  expect(await sync.sync(row,signal)).toBe('conflict')
+  await expect(sync.resolve(row,'local',signal,preview)).rejects.toThrow('STALE_PLAN')
+  expect(values.get(file)?.toString()).toBe(source+'later')
+  await sync.resolve(row,'remote',signal,await sync.conflict(row))
+  expect(fs.readFileSync(local,'utf8')).toBe(source+'later')
+  expect(docs.work(row)?.conflict).toBeUndefined()
+})
+it('retains verified commit dates only for the matching blob and working copy',async () => {
+  const { libs,row,lib,values } = await setup()
+  await libs.rememberDate(row,123456)
+  expect((await libs.browse(lib,'项目',signal)).rows[0].modified).toBe(123456)
+  values.set(file,Buffer.from('changed'))
+  expect((await libs.browse(lib,'项目',signal)).rows[0].modified).toBeUndefined()
+  await expect(libs.rememberDate(row,123456)).rejects.toThrow('STALE_PLAN')
+})
+
+it('recognizes a saved work file after a renderer restart without opening the library or creating local state',async () => {
+  const { docs,row,libs,lib } = await setup()
+  const root = docs.index.root, other = path.join(temp(),'absent')
+  expect(managedStatus(other,path.join(root,'else.md'))).toBeUndefined()
+  expect(fs.existsSync(other)).toBe(false)
+  const local = await docs.open(row,signal), work = docs.work(row)!
+  expect(work.file.split('/').slice(1,3).map(s => s.length)).toEqual([16,16])
+  expect(workingFile({ ...work,file:'work/'+work.id+'/'+work.id+'/old.md' })).toContain('old.md')
+  expect(() => workingFile({ ...work,id:'wrong' })).toThrow('INDEX_INVALID')
+  expect(managedStatus(root,local)).toEqual({library:lib.name,path:file,pending:false})
+  fs.appendFileSync(local,'saved edit')
+  await libs.detach(lib)
+  expect(managedStatus(root,local)).toEqual({library:undefined,path:file,pending:true})
+  expect(fs.readFileSync(local,'utf8')).toBe(source+'saved edit')
 })

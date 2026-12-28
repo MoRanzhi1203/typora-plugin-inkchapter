@@ -5,7 +5,8 @@ import type { ImageRemoteProfile } from '../image-management/image-settings'
 import { digest } from '../infrastructure/document-version-io'
 import { GitHubStore } from './github-store'
 import { ResourceIndex } from './index'
-import { cancelled, checkPath, resource } from './model'
+import { readRegular } from './local-store'
+import { cancelled, checkPath, compareVersions, resource } from './model'
 import type { Resource, SyncState, Version } from './model'
 
 export interface LibraryInput {
@@ -47,13 +48,6 @@ export interface WorkingCopy {
 export interface LibraryData { libraries:Library[]; work:WorkingCopy[] }
 export type Index = ResourceIndex<LibraryData>
 export type Page = { head:string; folders:string[]; files:Version[] }
-export interface Remote {
-  head:string
-  scope:string
-  branch:string
-  capabilities:{ writable:boolean }
-  list(folder:string):Promise<{ files:Version[]; folders:string[] }>
-}
 export type Connect = (input:LibraryInput,signal:AbortSignal,guard:()=>void)=>Promise<GitHubStore>
 export function githubConnection(store:ImageCredentialStore, profiles:()=>ImageRemoteProfile[]):Connect {
   return async (input,signal,guard) => {
@@ -94,6 +88,7 @@ export function identify(items:Resource[], lib:Library, path:string, version:str
   const entry = bound ?? items.find(item => item.id === id) ?? resource('markdown',id)
   if (!items.includes(entry)) items.push(entry)
   const previous = entry.replicas.find(matches)
+  if (previous?.blob === version) previous.available = true
   if (previous?.blob !== version) {
     if (previous) entry.modified = Date.now()
     entry.cached = false
@@ -160,6 +155,16 @@ export class Libraries {
     if (store.scope !== lib.scope || store.branch !== lib.branch) throw Error('ACCESS_UNVERIFIED')
     return store
   }
+  async rememberDate(row:DocumentRow,modified:number) {
+    const lib = this.get(row.library)
+    if (!Number.isFinite(modified)) throw Error('INVALID_REQUEST')
+    await this.index.change(({ resources }) => {
+      const replica = resources.find(item => item.id === row.id)?.replicas.find(x => x.provider === 'github' &&
+        x.scope === lib.scope && x.branch === lib.branch && x.path === address(lib,row.path))
+      if (!replica || replica.blob !== row.version) throw Error('STALE_PLAN')
+      replica.modified = modified
+    })
+  }
   async browse(lib:Library,folder:string,signal:AbortSignal,offline = false) {
     checkPath(folder,true)
     if (this.get(lib.id).revision !== lib.revision) throw Error('STALE_PLAN')
@@ -180,10 +185,26 @@ export class Libraries {
         const entry = identify(resources,lib,file.path,file.version,page.head)
         const work = data.work.find(w => w.library === lib.id && w.path === file.path)
         const cached = cache.some(item => item.key === documentKey(lib,file.path) && item.version === file.version)
-        const state = offline ? 'offline' : work && work.blob !== file.version ?
-          (entry.state === 'local' ? 'both' : 'remote') : entry.state
-        rows.push({ ...file,id:entry.id,library:lib.id,head:page.head,cached,state,
+        let state:SyncState = offline ? 'offline' : 'untracked'
+        if (work && !offline) {
+          const local = readRegular(this.index.storage.resolve(work.file))
+          state = compareVersions(work,local?.version.sha,{ blob:file.version })
+          if (state === 'both' && work.conflict) state = 'conflict'
+          entry.state = state
+        }
+        entry.cached = cached
+        const modified = entry.replicas.find(x => x.scope === lib.scope && x.branch === lib.branch &&
+          x.path === address(lib,file.path) && x.blob === file.version)?.modified
+        rows.push({ ...file,id:entry.id,library:lib.id,head:page.head,cached,state,modified,
           images:entry.hash ? entry.relations.length : undefined })
+      }
+      if (!offline) for (const work of data.work) {
+        if (work.library !== lib.id || work.path.split('/').slice(0,-1).join('/') !== folder ||
+            rows.some(row => row.path === work.path)) continue
+        const entry = resources.find(r => r.id === work.id)
+        if (entry) entry.state = 'deleted'
+        rows.push({ path:work.path,id:work.id,library:lib.id,head:page.head,version:work.blob,
+          size:0,cached:false,state:'deleted' })
       }
     })
     this.notify(this.index.read().resources)

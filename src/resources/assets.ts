@@ -126,10 +126,15 @@ export async function deliver(plan:AssetPlan,strategy:Delivery,target:string,sto
 
 /** Restore only regular image blobs inside the approved root. Never fetch an arbitrary document URL. */
 export async function materialize(text:string,doc:string,store:GitHubStore,signal:AbortSignal,done:Step,
-  output:{ local:LocalStore; prefix:string } | { remote:GitHubStore; file:string },index:Index) {
+  output:{ local:LocalStore; prefix:string; working?:string } | { remote:GitHubStore; file:string },index:Index) {
   const seen = new Set<string>(), loaded = new Map<string,Image>()
   const rows:AssetPlan['rows'] = []
   let total = 0
+  const localName = (source:string,ref:MarkdownImageReference) => {
+    if (!('local' in output)) throw Error('INVALID_PATH')
+    // A remote rename need not move an open editor's folder on disk.
+    return join(output.prefix,output.working ? assetPath(output.working,ref) : source)
+  }
   for (const ref of references(text,doc)) {
     cancelled(signal)
     const { kind,decoded } = ref.resolved
@@ -152,14 +157,16 @@ export async function materialize(text:string,doc:string,store:GitHubStore,signa
         await index.cache(key,meta.version,bytes)
         loaded.set(source,image)
         if ('local' in output) {
-          const file = join(output.prefix,source)
+          const file = localName(source,ref)
+          if (output.prefix && process.platform === 'win32' && output.local.resolve(file).length >= 260)
+            throw Error('HOST_PATH_LIMIT')
           const existing = await output.local.stat(file)
           if (existing && existing.version !== image.hash) throw Error('LOCAL_CONFLICT')
           if (!existing) await output.local.put(file,bytes)
         } else await copy(output.remote,assetPath(output.file,ref),image,() => cancelled(signal))
         await done('图片 '+image.hash)
       }
-      if ('local' in output) local = output.local.resolve(join(output.prefix,source))
+      if ('local' in output) local = output.local.resolve(localName(source,ref))
     }
     const link = linkFor(ref,seen,image)
     link.remote = kind === 'local-relative'
@@ -191,4 +198,37 @@ export async function associate(index:Index,id:string,lib:Library,doc:string,pla
       }
     }
   })
+}
+
+/** Metadata inspection of remote Markdown must never resolve against the renderer's current directory. */
+export async function inspectRemote(text:string,doc:string,store:GitHubStore,signal:AbortSignal) {
+  const seen = new Set<string>(), rows:AssetPlan['rows'] = []
+  const verified = new Map<string,Image>()
+  let total = 0
+  for (const ref of references(text,doc)) {
+    cancelled(signal)
+    let image:Image | undefined
+    if (ref.resolved.kind === 'data') {
+      try { image = decodeInlineImage(ref.resolved.decoded) } catch { /* expose as unavailable */ }
+    } else if (ref.resolved.kind === 'local-relative') {
+      let file:string | undefined
+      try { file = assetPath(doc,ref) } catch { /* unsafe path, no IO */ }
+      if (file) {
+        image = verified.get(file)
+        if (!image) {
+          const meta = await store.stat(file)
+          if (meta) {
+            total += meta.size
+            if (total > 64 * 1024 * 1024) throw Error('LIMIT_EXCEEDED')
+            const bytes = await store.read(file,meta.version)
+            try { image = inspect(bytes); verified.set(file,image) } catch { /* invalid image */ }
+          }
+        }
+      }
+    }
+    const link = linkFor(ref,seen,image)
+    link.remote = !!image && link.form === 'relative'
+    rows.push({ ref,image,link })
+  }
+  return { source:text,rows }
 }

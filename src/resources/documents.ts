@@ -7,8 +7,9 @@ import { associate, deliver, materialize } from './assets'
 import type { AssetPlan, PublicUpload } from './assets'
 import type { Delivery } from './model'
 import { address, documentKey, identify } from './libraries'
-import type { DocumentRow, Libraries, Library, WorkingCopy } from './libraries'
+import type { DocumentRow, Libraries, Library, LibraryData, WorkingCopy } from './libraries'
 import { LocalStore, readRegular } from './local-store'
+import { fileKey } from '../infrastructure/document-file-watch'
 import { cancelled, checkPath, checkSize } from './model'
 import type { Version } from './model'
 import type { GitHubStore } from './github-store'
@@ -42,8 +43,23 @@ export async function ensureCopy(store:LocalStore,file:string,bytes:Buffer) {
   return old
 }
 export function workingFile(work:WorkingCopy) {
-  if (!work.file.startsWith('work/'+work.id+'/') || !/^[\w-]+$/.test(work.id)) throw Error('INDEX_INVALID')
+  const [area,identity,copy] = work.file.split('/')
+  if (area !== 'work' || !/^[\w-]+$/.test(work.id) || !/^[a-f0-9-]{16,36}$/.test(copy) ||
+      (identity !== work.id && identity !== digest(work.id).slice(0,16))) throw Error('INDEX_INVALID')
   return documentPath(work.file)
+}
+
+/** A native folder switch can reload the plugin before the user reopens the panel. */
+export function managedStatus(root:string,file:string | undefined | null) {
+  if (!file || !fileKey(file).startsWith(fileKey(path.join(root,'work'))+path.sep)) return
+  const sample = readRegular(path.join(root,'catalog.json'))
+  if (!sample) return
+  const catalog = JSON.parse(sample.bytes.toString('utf8')) as { schema:number; data:LibraryData }
+  if (catalog.schema !== 1) throw Error('INDEX_INVALID')
+  const work = catalog.data.work.find(w => fileKey(path.join(root,workingFile(w))) === fileKey(file))
+  if (!work) return
+  const library = catalog.data.libraries.find(l => l.id === work.library)
+  return { library:library?.name, path:work.path, pending:readRegular(path.resolve(file))?.version.sha !== work.hash }
 }
 
 export class Documents {
@@ -155,8 +171,10 @@ export class Documents {
       const bytes = await store.read(row.path,current.version)
       safeContent(markdown(bytes))
       const files = directory ? new LocalStore(directory,signal) : this.index.storage
-      const prefix = directory ? '' : 'work/'+row.id+'/'+randomUUID()
+      // Keep room for content-addressed image names under the Windows renderer path limit.
+      const prefix = directory ? '' : 'work/'+digest(row.id).slice(0,16)+'/'+randomUUID().replace(/-/g,'').slice(0,16)
       const file = path.posix.join(prefix,row.path)
+      if (prefix && process.platform === 'win32' && files.resolve(file).length >= 260) throw Error('HOST_PATH_LIMIT')
       if (await files.stat(file)) throw Error('LOCAL_CONFLICT')
       const plan = await materialize(markdown(bytes),row.path,store,signal,done,{ local:files,prefix },this.index)
       cancelled(signal)

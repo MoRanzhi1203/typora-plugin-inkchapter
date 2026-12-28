@@ -44,9 +44,10 @@ import { Libraries, githubConnection } from './resources/libraries'
 import { attachDocuments } from './settings/document-actions'
 import { describe } from './infrastructure/document-version-io'
 import { fileKey } from './infrastructure/document-file-watch'
-import { readRegular } from './resources/local-store'
+import { managedStatus } from './resources/documents'
 import { LibraryCenter } from './settings/document-library'
 import { resourceSummary } from './resources/actions'
+import { galleryResource } from './resources/model'
 import type { Resource } from './resources/model'
 import { CapabilityRegistry } from './core/capability-registry'
 import { headingRules } from './modules/heading-rules'
@@ -5007,15 +5008,22 @@ export default class extends Plugin<InkChapterSettings> {
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     let center:LibraryCenter | undefined
-    let currentLibrary:Libraries | undefined
-    const warnPending = (event:BeforeUnloadEvent) => {
-      if (!currentLibrary) return
+    const documentRoot = path.join(process.env.LOCALAPPDATA || os.homedir(),'InkChapter','Documents')
+    const status = () => managedStatus(documentRoot,readEditorBoundFilePath())
+    const identifyWork = () => {
       try {
-        const file = readEditorBoundFilePath()
-        const work = currentLibrary.index.read().data.work.find(w => file && fileKey(currentLibrary!.index.storage.resolve(w.file)) === fileKey(file))
-        if (!work || readRegular(currentLibrary.index.storage.resolve(work.file))?.version.sha === work.hash) return
+        const work = status()
+        if (work) this.tasks.info('文档库工作副本 · '+(work.library ?? '已解除管理')+' / '+work.path+
+          (work.pending ? ' · 有本地修改，请主动同步' : ' · 保存仅写入本机'))
+      } catch { /* Never interfere with native open on a damaged or locked index. */ }
+    }
+    identifyWork()
+    this.register(this.app.workspace.on('file:open' as never,identifyWork as never))
+    const warnPending = (event:BeforeUnloadEvent) => {
+      try {
+        if (!status()?.pending || window.confirm('工作副本尚未同步，修改将保留在本机。仍要关闭吗？')) return
         event.preventDefault()
-        event.returnValue = '工作副本尚未同步，修改将保留在本机。'
+        event.returnValue = '请先核对尚未同步的修改。'
       } catch { /* Leave native protection in control. */ }
     }
     window.addEventListener('beforeunload',warnPending)
@@ -5027,11 +5035,20 @@ export default class extends Plugin<InkChapterSettings> {
       try {
         const store = this.getOrCreateCredentialStore()
         if (!store || !active()) throw Error('NOT_CONNECTED')
-        const root = path.join(process.env.LOCALAPPDATA || os.homedir(),'InkChapter','Documents')
+        const root = documentRoot
+        let gallery:Resource[] = []
+        const snapshot = (items:Resource[]) => {
+          const ids = new Set(items.map(item => item.id))
+          this.resourceSnapshot = items.concat(gallery.filter(item => !ids.has(item.id)))
+        }
         const libraries = new Libraries(root,githubConnection(store,() => resolveImageSettings(this.settings.get('image')).remoteProfiles),
-          active,items => { this.resourceSnapshot = items })
-        currentLibrary = libraries
-        this.resourceSnapshot = libraries.index.read().resources
+          active,snapshot)
+        snapshot(libraries.index.read().resources)
+        void this.imageAssetService?.list().then(items => {
+          if (center?.service !== libraries || !active()) return
+          gallery = items.map(galleryResource)
+          snapshot(libraries.index.read().resources)
+        }).catch(() => { /* The document index remains usable when the gallery is unavailable. */ })
         center = new LibraryCenter(libraries,() => { center = undefined; this.resourceSnapshot = undefined })
         const isOpen = (file:string) => collectOpenDocumentSnapshot(this.app.workspace).paths.some(p => fileKey(p) === fileKey(file))
         attachDocuments(center,{
