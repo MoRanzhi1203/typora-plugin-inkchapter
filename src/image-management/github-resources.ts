@@ -17,7 +17,7 @@ export interface Repository {
   profile: ImageRemoteProfile; branch: string; private: boolean; commit: string; tree: string; writable: boolean; id: number
 }
 export interface RemoteItem { repo: Repository; path: string; blob: string; size: number; kind: 'image' | 'markdown' }
-const gitBlob = (data: Uint8Array) => createHash('sha1').update('blob ' + data.length + '\0').update(data).digest('hex')
+export const gitBlob = (data: Uint8Array | Buffer) => createHash('sha1').update('blob ' + data.length + '\0').update(new Uint8Array(data.buffer,data.byteOffset,data.byteLength)).digest('hex')
 const hash = /^[0-9a-f]{40}$/
 const safeSegment = (s: string) => !!s && s !== '.' && s !== '..' && s === s.trim() && !/[\\:?#%\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(s)
 const check = (valid: unknown) => { if (!valid) throw Error('ACCESS_UNVERIFIED') }
@@ -107,7 +107,7 @@ export class GitHubResources {
   private async call(profile: ImageRemoteProfile, suffix: string, write:ContentsWrite = {},
     effect?: () => void | Promise<void>, maxBytes?: number) {
     check(validProfile(profile))
-    const writing = !!(write.create || write.update)
+    const writing = !!(write.create || write.update || write.remove)
     if (this.cli === 'anonymous' && writing) throw Error('REMOTE_READ_ONLY')
     const input = { path: suffix === '/user' && !writing ? '/user' : '/repos/' + repositoryName(profile) + suffix, signal: this.signal, ...write, maxBytes }
     for (let attempt = 0; ; attempt++) {
@@ -202,7 +202,7 @@ export class GitHubResources {
     this.trees.set(key, entries)
     return entries
   }
-  private async directory(repo: Repository, dir: string, createLeaf = false) {
+  private async directory(repo: Repository, dir: string, createLeaf = false, createNested = false) {
     let sha = repo.tree
     const proof = repo[directoryProof]
     if (proof && proof.root === repo.tree && proof.path === dir) return this.tree(repo, proof.sha)
@@ -211,6 +211,8 @@ export class GitHubResources {
       const entry = (await this.tree(repo, sha)).find(e => e.path === part)
       // Only a pinned, writable private target may start its final subdirectory.
       // Parents, existing entries, listing and updates still require a real tree.
+      if (!entry && createNested && repo.writable && !this.gallery &&
+          i >= (repo.profile.remoteDirectory ? repo.profile.remoteDirectory.split('/').length : 0)) return []
       if (!entry && createLeaf && repo.private && repo.writable && dir===repo.profile.remoteDirectory &&
           i>0 && i===parts.length-1) return []
       if (!entry) throw Error('GITHUB_DIRECTORY')
@@ -265,6 +267,11 @@ export class GitHubResources {
       if (!result.ok || result.bytes.length !== size || gitBlob(result.bytes) !== blob) throw Error('PUBLIC_IMAGE_UNVERIFIED')
       return { bytes: Buffer.from(result.bytes.buffer, result.bytes.byteOffset, size), blob }
     }
+    if (entry?.size === 0 && /[.]md$/i.test(file)) {
+      const bytes = Buffer.alloc(0), blob = gitBlob(bytes)
+      check(entry.sha === blob && (!expected || expected === blob))
+      return { bytes, blob }
+    }
     const response = await this.call(repo.profile, '/contents/' + encodeRepoPath(file) + '?ref=' + repo.commit, undefined, undefined, 2 * 1024 * 1024)
     const data = record(response.json), blob = String(data.sha)
     check(response.status === 200 && data.type === 'file' && data.path === file && entry?.sha === blob && hash.test(blob) && (!expected || expected === blob) && !data.target && !data.submodule_git_url)
@@ -298,18 +305,57 @@ export class GitHubResources {
     check(hash.test(item.blob))
     return this.put(item.repo,item.path,bytes,effect,true,item)
   }
-  async verifyTarget(repo:Repository,file:string,expected?:RemoteItem) {
+  /** Document operations use an explicitly configured, public, non-gallery client. */
+  async versions(repo:Repository,file:string,page:number) {
+    check(!this.gallery && !repo.private && allowed(repo.profile,file) && hash.test(repo.commit) &&
+      Number.isSafeInteger(page) && page > 0 && page <= 1000)
+    const res = await this.call(repo.profile,'/commits?sha=' + repo.commit + '&path=' +
+      encodeURIComponent(file) + '&per_page=20&page=' + page,{},undefined,2 * 1024 * 1024)
+    const rows = res.json
+    if (res.status !== 200 || !Array.isArray(rows) || rows.length > 20) throw Error('ACCESS_UNVERIFIED')
+    return rows.map(row => {
+      const data = record(row), commit = record(data.commit), tree = String(record(commit.tree).sha)
+      const date = String(record(commit.committer).date)
+      check(hash.test(String(data.sha)) && hash.test(tree) && Number.isFinite(Date.parse(date)) && typeof commit.message === 'string')
+      return { commit:String(data.sha), tree, date, message:String(commit.message).slice(0,500) }
+    })
+  }
+  async removeDocument(item:RemoteItem,effect:()=>void) {
+    const { path:file,blob,repo } = item
+    check(!this.gallery && !repo.private && item.kind === 'markdown' && /[.]md$/i.test(file) && hash.test(blob))
+    const current = await this.recheck(repo)
+    if (!current.writable) throw Error('REMOTE_READ_ONLY')
+    if (current.commit !== repo.commit) throw Error('REMOTE_CONFLICT')
+    await this.verifyTarget(current,file,item)
+    const res = await this.call(current.profile,'/contents/' + encodeRepoPath(file),
+      { remove:{ message:'Remove InkChapter document',branch:current.branch,sha:blob } },effect)
+    const body = record(res.json), saved = record(body.commit)
+    const commit = String(saved.sha), tree = String(record(saved.tree).sha)
+    check(res.status === 200 && body.content === null && hash.test(commit) && hash.test(tree) && commit !== current.commit)
+    const after = { ...current,commit,tree }
+    // The final file in a directory may remove that directory from the Git tree.
+    try { await this.verifyTarget(after,file) }
+    catch (error) { if (!(error instanceof Error && error.message === 'GITHUB_DIRECTORY')) throw error }
+    return after
+  }
+  async putDocumentResource(repo:Repository,file:string,bytes:Buffer,effect:()=>void,expected?:RemoteItem) {
+    check(!this.gallery && !repo.private && repo.profile.visibility === 'public' &&
+      /[.](md|png|jpe?g|gif|webp|bmp)$/i.test(file) &&
+      (!expected || (expected.repo === repo && expected.path === file && hash.test(expected.blob))))
+    return this.put(repo,file,bytes,effect,true,expected,undefined,true)
+  }
+  async verifyTarget(repo:Repository,file:string,expected?:RemoteItem,nested = false) {
     check(allowed(repo.profile,file))
     const parts = file.split('/'), name = parts.pop()
-    const entry = (await this.directory(repo,parts.join('/'),!expected)).find(e => e.path === name)
+    const entry = (await this.directory(repo,parts.join('/'),!expected,nested)).find(e => e.path === name)
     if (!expected) return check(!entry)
     check(entry?.type === 'blob' && entry.mode === '100644' && entry.sha === expected.blob && entry.size === expected.size)
   }
-  private async put(repo:Repository,file:string,bytes:Buffer,effect:()=>void|Promise<void>,pinned:boolean,expected?:RemoteItem,advance?:(saved:Repository,blob:string)=>void) {
+  private async put(repo:Repository,file:string,bytes:Buffer,effect:()=>void|Promise<void>,pinned:boolean,expected?:RemoteItem,advance?: (saved:Repository,blob:string)=>void,documentResource = false) {
     const current = await this.recheck(repo)
-    check((!pinned || current.commit === repo.commit) && current.writable && allowed(current.profile, file) && bytes.length && bytes.length <= 8 * 1024 * 1024)
+    check((!pinned || current.commit === repo.commit) && current.writable && allowed(current.profile, file) && (bytes.length || (documentResource && /[.]md$/i.test(file))) && bytes.length <= 8 * 1024 * 1024)
     const target = '/contents/' + encodeRepoPath(file)
-    await this.verifyTarget(current,file,expected)
+    await this.verifyTarget(current,file,expected,documentResource)
     const payload = { branch:current.branch,content:bytes.toString('base64') }
     const created = await this.call(current.profile,target,expected ?
       { update:{ ...payload,message:'Update InkChapter resource',sha:expected.blob } } :
@@ -333,6 +379,7 @@ export class GitHubResources {
       check(pinned && commit !== current.commit && Array.isArray(parents) && parents.length === 1 && record(parents[0]).sha === current.commit)
       advance(saved,blob)
     }
-    return { link: this.gallery ? publicImageLink(saved, file) : permanentLink(saved, file), blob }
+    if (documentResource) check(blob === gitBlob(bytes))
+    return { saved, link: this.gallery ? publicImageLink(saved, file) : permanentLink(saved, file), blob }
   }
 }

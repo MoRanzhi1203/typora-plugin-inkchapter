@@ -10,6 +10,8 @@ function group(moduleId, service, surface, rows) {
 const read = 'read', view = 'view', edit = 'buffer-write', config = 'config-write', resource = 'resource-write'
 const save = 'save', manage = 'module-change', clip = 'clipboard-write'
 
+group('github','resources/actions','资源索引',[['resource.summary','资源索引概况',read]])
+
 group('source-safety','modules/source-session','正文与文档保护',[
   ['document.active','当前文档及版本',read],
   ['document.open','选择并打开文档',view], ['document.create','新建文档',resource],

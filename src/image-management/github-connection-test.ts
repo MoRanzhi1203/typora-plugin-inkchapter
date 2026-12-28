@@ -91,9 +91,13 @@ function readJsonBody(raw: string): unknown {
 export const defaultGitHubRequester: GitHubJsonRequester = input => githubContentsRequest(input)
 
 type ContentsBody = { message:string; branch:string; content:string }
-export type ContentsWrite = { create?:ContentsBody; update?:never } | { update:ContentsBody & { sha:string }; create?:never }
+export type ContentsWrite = ({ create?:ContentsBody; update?:never } | { update:ContentsBody & { sha:string }; create?:never }) & { remove?:{ message:string; branch:string; sha:string } }
 /** Creation must never forward an extra sha supplied at runtime. Both transports use this same whitelist. */
-export function contentsBody({ create,update }:ContentsWrite) {
+export function contentsBody({ create,update,remove }:ContentsWrite) {
+  if (remove) {
+    if (create || update || !/^[0-9a-f]{40}$/.test(remove.sha)) throw Error('ACCESS_UNVERIFIED')
+    return JSON.stringify({ message:remove.message, branch:remove.branch, sha:remove.sha })
+  }
   if (update && (create || !/^[0-9a-f]{40}$/.test(update.sha))) throw Error('ACCESS_UNVERIFIED')
   const data = create ?? update
   return data && JSON.stringify({ message:data.message,branch:data.branch,content:data.content,...(update && { sha:update.sha }) })
@@ -109,7 +113,7 @@ export function githubContentsRequest(input: {
       {
         hostname: 'api.github.com',
         path,
-        method: bodyText ? 'PUT' : 'GET',
+        method: input.remove ? 'DELETE' : bodyText ? 'PUT' : 'GET',
         signal,
         headers: {
           Accept: 'application/vnd.github+json',

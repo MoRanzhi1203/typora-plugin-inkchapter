@@ -40,6 +40,8 @@ import type { HeadingLevelRangeSettings, SpecialHeadingNumberingSettings, Format
 import type { CaptionSettings } from './heading-numbering/caption-system'
 import { DEFAULT_SETTINGS, DEFAULT_UI_SETTINGS, resolveUiSettings } from './settings/default-settings'
 import { planAgentFixes } from './document-utilities/agent-fix-plan'
+import { resourceSummary } from './resources/actions'
+import type { Resource } from './resources/model'
 import { CapabilityRegistry } from './core/capability-registry'
 import { headingRules } from './modules/heading-rules'
 import { liveHeadingFrame } from './modules/heading-exceptions'
@@ -1032,6 +1034,7 @@ export default class extends Plugin<InkChapterSettings> {
   private projectPort?: ReturnType<typeof projectAccess>
   private imageProjectMigration?: ImageProjectMigrationController
 
+  private resourceSnapshot?: readonly Resource[]
   private readonly actions = new CapabilityRegistry()
   private readonly source:SourceSession = new SourceSession({
     app: () => this.app,
@@ -4997,6 +5000,7 @@ export default class extends Plugin<InkChapterSettings> {
     } },'1',host)
     this.register(bindModuleQueries(this.actions,manager,this.manifest.version))
     this.register(bindBuiltins(this.actions,catalog,host,{
+      github: [resourceSummary(() => this.resourceSnapshot)],
       'source-safety': [selectionAction(() => this.source.lease()), ...documentPropertyActions(this.properties,()=>this.propertyLayers?.().effective)],
       navigation: navigationActions(() => !document.body.classList.contains('typora-sourceview-on'),{
         active:() => this.app.workspace.activeFile ?? null,root:() => treeRoot(() => File.getMountFolder(),vaultRoot),

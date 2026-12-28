@@ -83,6 +83,7 @@ const compiled = await build({ stdin: { contents: [
   "import { numberedCopyAction } from './src/modules/numbered-copy'",
   "import { selectionAction } from './src/modules/document-selection'",
   "import { diagnosticLocate, diagnosticPanel } from './src/modules/diagnostic-actions'",
+  "import { resourceSummary } from './src/resources/actions'",
   "import { imageListActions } from './src/modules/image-list-actions'",
   "import { imageEditAction } from './src/modules/image-actions'",
   "import { outlineActions } from './src/modules/outline-actions'",
@@ -94,7 +95,7 @@ const compiled = await build({ stdin: { contents: [
   "const absent = () => undefined",
   "const navigation = navigationActions(absent)",
   "export const navigationIds = navigation.map(a => a.contract.id)",
-  "const facts = [...documentPropertyActions({},absent), ...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
+  "const facts = [resourceSummary(absent), ...documentPropertyActions({},absent), ...outlineActions(() => false,absent), diagnosticPanel(() => false,absent), diagnosticLocate(() => false,absent), ...imageListActions(), imageEditAction('image.style'), imageEditAction('figure.caption'), ...navigation, ...headingActions(absent), ...['figure','table','code'].flatMap(kind => captionActions(kind,absent)), formulaAction(absent,absent)]",
   "export const contracts = [...moduleContracts, ...Object.values(foldContracts), selectionAction(absent).contract, numberedCopyAction(absent,absent).contract, ...facts.map(a => a.contract)]",
 ].join('\n'), resolveDir: process.cwd() }, bundle: true, platform: 'node', format: 'esm', write: false,
   // The data URL has no filesystem base for bundled CommonJS dependencies (yaml).
@@ -426,14 +427,15 @@ const actions = inventory.map(row => {
     binding?.effect === 'buffer-write' && binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write'
   const properties = id === 'document.properties' && row.moduleId === 'source-safety' && binding?.effect === 'buffer-write' &&
     binding.preview && binding.editOwnership === 'document-exclusive' && binding.permissions.join() === 'document.write,document.properties'
-  const callable = properties || !!library || (ledger || captionName || objectWrite || imageWrite || !!route || binding?.effect === 'read' || view || headingWrite || navigationWrite)
+  const localResource = binding?.permissions.includes('resource.index-inspect')
+  const callable = properties || !!library || (ledger || captionName || objectWrite || imageWrite || !!route || (binding?.effect === 'read' && !localResource) || view || headingWrite || navigationWrite)
   const status = callable ? ['tabs.close','file.reveal','image.copy','image.copy-inline','runtime.snapshot','runtime.copy','file.copy-path','document.selection','code.copy','heading.copy','outline.inspect','outline.dump'].includes(id) ? 'UI_ADAPTER' : 'CALLABLE' : 'GAP'
   const imageList = ['image.search','image.locate','image.validate'].includes(id) && row.moduleId === 'image-edit'
   const outline = id.startsWith('outline.') && row.moduleId === 'headings' && binding
   const fileRead = id === 'file.copy-path' || id === 'file.transfer-status'
   if (fileRead) ensure(row.moduleId === 'navigation' && navigationIds.includes(id) && binding?.effect === 'read' &&
     binding.permissions.join() === (id === 'file.copy-path' ? 'document.read,file.path' : 'file.transfer-status'),'Missing file read contract: ' + id)
-  const tests = id === 'document.show-properties' ? ['src/heading-numbering/typography-control.test.ts']
+  const tests = localResource ? ['src/resources/resources.test.ts'] : id === 'document.show-properties' ? ['src/heading-numbering/typography-control.test.ts']
     : properties || id === 'document.properties-read' ? ['src/agent-bridge/document-properties.test.ts','src/modules/document-properties-session.test.ts']
     : id === 'document.retire-layout'
     ? ['src/heading-numbering/document-properties.test.ts','src/modules/document-properties-session.test.ts','src/main-save.test.ts']
