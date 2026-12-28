@@ -5,6 +5,7 @@ import * as os from 'os'
 import * as path from 'path'
 import { Libraries, filterDocuments } from '../resources/libraries'
 import type { Connect, LibraryInput } from '../resources/libraries'
+import { attachDocuments } from './document-actions'
 import { LibraryCenter } from './document-library'
 
 const roots:string[] = []
@@ -14,14 +15,16 @@ const version = 'f'.repeat(40)
 function setup() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(),'ink-center-'))
   roots.push(root)
+  const stat = vi.fn(async (file:string) => ({ path:file,version,size:0 }))
   const connect = vi.fn(async (input:LibraryInput) => ({
     head:'a'.repeat(40), scope:input.repository, branch:input.branch, capabilities:{ writable:false },
+    stat,read:async () => Buffer.alloc(0),history:async () => [{ date:'2026-01-05T12:00:00Z' }],
     list:async (folder:string) => ({
       files:['空 白.md','<img>.txt','正文.MD','image.png'].map(name => ({ path:[folder,name].filter(Boolean).join('/'),version,size:0 })),
       folders:folder ? [] : ['多级'],
     }),
   }))
-  return { service:new Libraries(root,connect as unknown as Connect,()=>true,()=>{}),connect }
+  return { service:new Libraries(root,connect as unknown as Connect,()=>true,()=>{}),connect,stat }
 }
 afterEach(() => {
   document.body.replaceChildren()
@@ -80,5 +83,53 @@ it('reports cancellation even when the CLI rejects a stopped read as unverified'
   center.run(signal => new Promise((_,reject) => signal.addEventListener('abort',()=>reject(Error('ACCESS_UNVERIFIED')))))
   Array.from(center.root.querySelectorAll('button')).find(node => node.textContent === '取消任务')!.click()
   await vi.waitFor(()=>expect(center.notice.textContent).toContain('已取消'))
+  center.close()
+})
+
+async function inspection() {
+  const { service,stat } = setup()
+  await service.configure(spec,signal)
+  const center = new LibraryCenter(service,()=>{})
+  attachDocuments(center,{
+    current:vi.fn(),gallery:vi.fn(),publish:vi.fn(),folder:vi.fn(),reveal:vi.fn(),external:vi.fn(),
+    check:vi.fn(),open:vi.fn(),active:vi.fn(),
+  })
+  await center.load('',signal)
+  for (const box of center.root.querySelectorAll<HTMLInputElement>('input[type=checkbox]')) box.click()
+  const click = (title:string) => Array.from(center.root.querySelectorAll('button')).find(el => el.textContent === title)!.click()
+  const settled = () => vi.waitFor(()=>expect(center.root.hasAttribute('aria-busy')).toBe(false))
+  return { center,stat,click,settled }
+}
+it('keeps successful resource details when a different document fails and retries only the unfinished item',async () => {
+  const { center,stat,click,settled } = await inspection()
+  stat.mockRejectedValueOnce(Error('GITHUB_LIMIT'))
+  click('检查资源')
+  expect(center.notice.textContent).toContain('共 2')
+  await settled()
+  expect(center.notice.textContent).toContain('成功 1 · 失败 1 · 跳过 0')
+  expect(center.detail.textContent).toContain('请求受限')
+  const previous = center.detail.querySelector('strong')!.textContent
+  const first = stat.mock.calls[0][0]
+  stat.mockClear()
+  click('重试未完成项')
+  click('确认执行')
+  await settled()
+  expect(center.notice.textContent).toContain('共 1 · 成功 1')
+  expect(new Set(stat.mock.calls.map(call => call[0]))).toEqual(new Set([first]))
+  expect(center.detail.querySelectorAll('strong')).toHaveLength(2)
+  expect(center.detail.textContent).toContain(previous)
+  expect(center.detail.textContent).not.toContain('重试未完成项')
+  expect(center.selection.size).toBe(2)
+  center.close()
+})
+it('accounts for skipped checks on cancellation and keeps the retry available',async () => {
+  const { center,stat,click,settled } = await inspection()
+  stat.mockImplementationOnce(async () => { click('取消任务'); throw Error('CANCELLED') })
+  click('检查资源')
+  await settled()
+  expect(stat).toHaveBeenCalledOnce()
+  expect(center.notice.textContent).toContain('成功 0 · 失败 1 · 跳过 1')
+  expect(center.detail.textContent).toContain('已取消')
+  expect(center.detail.textContent).toContain('重试未完成项')
   center.close()
 })

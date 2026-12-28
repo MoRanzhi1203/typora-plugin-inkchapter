@@ -34,24 +34,25 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
   function confirm(text:string,run:(signal:AbortSignal)=>Promise<void>) {
     detail.replaceChildren(element('p',text),button('确认执行',() => { close(); center.run(run) }),back())
   }
-  function many<T>(items:T[],name:(item:T)=>string,perform:(item:T,signal:AbortSignal)=>Promise<void>) {
+  function many<T>(items:T[],name:(item:T)=>string,perform:(item:T,signal:AbortSignal)=>Promise<void>,report?:HTMLElement) {
     return async (signal:AbortSignal) => {
       const result = await batch(items,signal,item => perform(item,signal),p => {
         notice.textContent = '共 '+p.total+' · 成功 '+p.successful.length+' · 失败 '+p.failed.length+' · 跳过 '+p.skipped.length
       })
       let summary = notice.textContent
-      if (!signal.aborted && center.library) {
+      if (!report && !signal.aborted && center.library) {
         try { await center.load(center.folder,signal) } catch { summary += ' · 刷新失败' }
       }
-      center.selection.clear()
+      if (report) detail.replaceChildren(report)
+      else center.selection.clear()
       center.render()
       notice.textContent = summary
       if (result.failed.length || result.skipped.length) {
         const retry = [...result.failed.map(x => x.item),...result.skipped]
-        detail.replaceChildren(...result.failed.map(x => element('p',name(x.item)+' · '+message(Error(x.reason)))),
+        detail.replaceChildren(...(report ? [report] : []),...result.failed.map(x => element('p',name(x.item)+' · '+message(Error(x.reason)))),
           element('p','先核对恢复记录和目标版本。重试不会跳过版本校验。'),
-          button('重试未完成项',() => confirm('再次执行 '+retry.length+' 项操作？',many(retry,name,perform))),back())
-      }
+          button('重试未完成项',() => confirm('再次执行 '+retry.length+' 项操作？',many(retry,name,perform,report))),back())
+      } else if (report) detail.append(back())
     }
   }
   function upload(files:string[]) {
@@ -193,13 +194,15 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
           center.render()
         })),back())
     },one)
-    const inspect = button('检查资源',() => center.run(async signal => {
+    const inspect = button('检查资源',() => {
       const info = element('section')
-      for (const item of rows) {
+      const names = new Map(service.list().map(lib => [lib.id,lib.name]))
+      const title = (item:DocumentRow) => (names.get(item.library) ?? '已解除管理')+' / '+item.path
+      center.run(many(rows,title,async (item,signal) => {
         const { lib,store } = await docs.current(item,signal)
         const work = docs.work(item)
         const state = work ? (await sync.inspect(item,signal)).state : item.state
-        const rev = (await sync.versions(item,signal)).items[0]
+        const [rev] = await store.history(item.path,1)
         item.modified = rev && Date.parse(rev.date)
         if (item.modified) await service.rememberDate(item,item.modified)
         item.state = state
@@ -208,16 +211,13 @@ export function attachDocuments(center:LibraryCenter,host:DocumentHost) {
         await associate(service.index,item.id,lib,item.path,plan,'original')
         const refs = plan.rows
         item.images = refs.length
-        info.append(element('strong',leaf(item)+' · '+labels[state]+' · '+refs.length+' 图'))
+        info.append(element('strong',title(item)+' · '+labels[state]+' · '+refs.length+' 图'))
         for (const { link } of refs) {
           const state = link.remote ? '已验证' : link.available ? '内嵌' : link.form === 'url' ? '外部地址未加载' : '不可用'
           info.append(element('p',link.reference+' · '+state+(link.duplicate?' · 重复引用':'')))
         }
-      }
-      info.append(back())
-      detail.replaceChildren(info)
-      center.render()
-    }),some || deleted)
+      },info))
+    },some || deleted)
     controls.replaceChildren(file,button('上传当前稿',() => center.run(async () => upload([host.current()])),writable),
       button('选择文件',() => file.click(),writable),open,download,synch,history,inspect,change,more,remove)
   }
