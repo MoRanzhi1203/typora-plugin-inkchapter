@@ -171,13 +171,18 @@ export class NumberingPersistenceService {
     const previous = this.writtenPrefixes
     const continuity = previous?.current() && this.markerContinuity(previous.markdown, before)
     const titles = new Map<number, string>()
-    for (const heading of parseMarkdownHeadings(markdown).headings) {
-      const row = written.get(heading.line)
-      const index = heading.line - 1
+    const headings = parseMarkdownHeadings(markdown).headings
+    // A combined save can insert captions between headings. Transfer evidence
+    // only if the complete ordered heading sequence survived the verified write.
+    const planned = markdown === plan.nextMarkdown ? headings : parseMarkdownHeadings(plan.nextMarkdown).headings
+    if (planned.length !== headings.length || planned.some((h, i) => h.raw !== headings[i].raw)) return
+    for (const [position, heading] of headings.entries()) {
+      const row = written.get(planned[position].line)
+      const index = planned[position].line - 1
       const priorTitle = previous?.titles.get(index)
       if (!row && priorTitle && continuity && continuity.before[index] === heading.raw &&
         continuity.after[index] === heading.raw && continuity.headingsAfter.has(index)) {
-        titles.set(index, priorTitle)
+        titles.set(heading.line - 1, priorTitle)
       }
       if (!row || heading.raw !== row.after || !row.title.trim()) continue
       const label = plan.ownership[row.identity]?.numberText
@@ -1234,8 +1239,8 @@ export class NumberingPersistenceService {
     const commitOwnership = (verifiedMarkdown: string) => {
       if (current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
         if (!automatic && !refresh) this.persistOwnership(documentKey, plan)
-        if (this.live && inputSource != null && verifiedMarkdown === plan.nextMarkdown) {
-          this.rememberWrittenPrefixes(headingPlan, inputSource, verifiedMarkdown)
+        if (this.live && inputSource != null && (verifiedMarkdown === plan.nextMarkdown || options?.write === false)) {
+          this.rememberWrittenPrefixes(plan, inputSource, verifiedMarkdown)
         }
       }
     }

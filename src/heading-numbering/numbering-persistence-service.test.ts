@@ -1100,6 +1100,25 @@ describe('R08 — number persistence runtime service', () => {
     expect(heading.enabled).toBe(false)
   })
 
+  it.each(['before', 'after', 'changed', 'duplicated'])('verifies heading provenance across combined caption saves: %s', mode => {
+    const initial = '# Book\n\n## A\n\n![chart](chart.png)\n\n## B\n\n### Section'
+    const h = createHarness(initial)
+    h.service.bindEditor()
+    const plan = h.service.runSync('save', 'source', undefined, { markdown: initial, write: false })
+    const next = plan.nextMarkdown!
+    expect(next).toContain('## 2. B')
+    const combined = mode === 'before' ? next.replace('## 2. B', '图 1-1 chart\n\n## 2. B')
+      : mode === 'changed' ? next.replace('## 1. A', '## 1. Edited')
+      : mode === 'duplicated' ? next + '\n\n## 2. B' : next + '\n\n代码 2-1'
+    h.setMarkdown(combined)
+    plan.commitOwnership!(combined)
+    h.setMarkdown(combined.replace('## 2. B', '#### 2. B'))
+    h.fireEdit(); vi.advanceTimersByTime(800)
+    h.service.refreshNumbering()
+    expect(h.markdown()).toContain(mode === 'changed' || mode === 'duplicated' ? '#### 2. B' : '#### B')
+    expect(h.markdown()).toContain('### 1.1 Section')
+  })
+
   it.each([2, 3, 4])('NUM-01..03 drops a generated H%i prefix across a gap and restores legal siblings', level => {
     const path = ['# Book', '## Root', '### Branch', '#### Leaf'].slice(0, level)
     const marker = '#'.repeat(level)
