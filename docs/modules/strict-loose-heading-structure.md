@@ -8,8 +8,8 @@
 
 | 旧路径和实际作用 | 归属与处理 |
 |---|---|
-| 大纲 OutlineToolbarController → toggleHeadingStructureModeFromOutline → setHeadingStructureMode；另有 toggle-structure-mode、toggle-level-one 两条命令、窗口探针和 SET_STRUCTURE_MODE 测试桥 | 删除入口、模式写入计划、镜像同步、草稿状态机、修订号和重新校验监听。菜单只保留维护、显示、分隔线与折展；折叠按标题树确定深度。 |
-| 标题设置页及独立 HeadingPage → 作用域存储 → 槽映射、样式、排版分组、语义树、源码计划 | 有效职责迁到 numberingStart（h2 或 h1），按文档覆盖全局。维护由 enabled 与原有存储、写入策略决定；headingNumberingVisible 只影响原生标题、正文目录和大纲的编号显示。预设与自定义格式不能重开维护或显示。 |
+| 大纲 OutlineToolbarController → toggleHeadingStructureModeFromOutline → setHeadingStructureMode；另有 toggle-structure-mode、toggle-level-one 两条命令、窗口探针和 SET_STRUCTURE_MODE 测试桥 | 删除入口、模式写入计划、镜像同步、草稿状态机、修订号和重新校验监听。当前菜单按显示、维护、刷新、分隔线与折展排列，折展读取原生分支状态。 |
+| 标题设置页及独立 HeadingPage → 作用域存储 → 槽映射、样式、排版分组、语义树、源码计划 | 有效职责迁到 numberingStart（h2 或 h1），按文档覆盖全局。显示开启时，维护由 enabled 与原有写入策略决定。headingNumberingVisible 关闭时隐藏三处编号并暂停维护、刷新和编号检测。预设与自定义格式不能重开维护或显示。 |
 | 语义快照 → 章节边界、题注和公式规划、对象持久化 | 保留文档题目边界、相对深度和作用域降级。图、表、公式、代码块各自决定启用、格式与编号策略；起始层级不是对象开关。 |
 | 完整包 main → resolveHeadingPolicyActivation、isStrictMode → DocumentDiagnosticsAuthority；标题服务另存首行校验状态、设置页重复显示 | 改由检测服务消费独立规则。首行判断在 document-title-check，唯一 H1 基于权威标题事实，纯正文豁免。删除重复计算、旧快照模式指纹与切换专用审计。保留 STRICT_FIRST_H1、STRICT_SINGLE_H1 诊断码，供定位、提示和修复识别。 |
 | 独立 check-entry 曾以 heading.facts.enabled 和起始层级决定规则 | 检测按自身设置运行；heading.facts 只补充源码编号事实。repair 按需附加修复操作，标题服务不要求安装 check 或 repair。 |

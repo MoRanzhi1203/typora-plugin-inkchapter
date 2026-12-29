@@ -39,7 +39,7 @@ inkchapter:
 
 |组|覆盖项与适用范围|
 |---|---|
-|heading|enabled 控制维护，headingNumberingVisible 控制显示，numberingStart 取 h1 或 h2。逐标题例外仍走原有规则。|
+|heading|enabled 保存维护偏好，headingNumberingVisible 关闭时隐藏编号并暂停维护、刷新和编号检测，numberingStart 取 h1 或 h2。逐标题例外仍走原有规则。|
 |checks|enabled 控制检测；requireTitle 检查题目，elevateHeadingIssues 提高标题问题等级。|
 |figure、table、code|enabled、maintainNumbering、showNumbering、checkNumbering，以及 prefix、startAt、minDigits、numberStyle、numberingMode、preset 和可选 scope。自动、固定和无编号仍由[对象](document-objects.md)决定。|
 |formula|单一开关 enabled，编号格式用 preset 和可选 scope。行内数学不计数。公式不带题注。|

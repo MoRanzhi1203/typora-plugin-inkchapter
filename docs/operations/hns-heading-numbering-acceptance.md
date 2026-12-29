@@ -1,6 +1,6 @@
 # HNS 标题编号统一状态验收台账
 
-HNS-P08 的技术复验和全局部署已通过，专项回到 `READY_FOR_USER_REVIEW`。
+以下为 HNS-P08 历史冻结记录。当前行为和验收结果以 [HNS 2.0 验收台账](hns2-heading-lifecycle-acceptance.md) 为准。
 
 ## 冻结语义
 
