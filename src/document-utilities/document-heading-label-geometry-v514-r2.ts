@@ -92,23 +92,16 @@ export function rightMostTextRect(
 
 const SAME_LINE_EPSILON_PX = 1
 
-/**
- * §P5-R2 — the fragment on the LAST VISIBLE LINE (greatest bottom; right-most on a
- * tie). The reason chip sits beside that line, so the anchor must be its right edge —
- * NOT the widest line's (which can sit on an earlier line and would let the chip
- * overlap the final line).
- */
+/** Use the bottommost run to identify the line, then include shorter runs
+ * (e.g. Markdown delimiters) sharing its vertical band. */
 export function lastVisibleLineTextRect(
   textRects: readonly HeadingLabelRect[],
 ): HeadingLabelRect | null {
-  let out: HeadingLabelRect | null = null
-  for (const r of textRects) {
-    if (!(r.width > 0 && r.height > 0)) continue
-    if (!out) { out = r; continue }
-    if (r.bottom > out.bottom + SAME_LINE_EPSILON_PX) { out = r; continue }
-    if (Math.abs(r.bottom - out.bottom) <= SAME_LINE_EPSILON_PX && r.right > out.right) out = r
-  }
-  return out
+  const visible = textRects.filter(r => r.width > 0 && r.height > 0)
+  if (!visible.length) return null
+  const last = visible.reduce((a, b) => a.bottom > b.bottom ? a : b)
+  return rightMostTextRect(visible.filter(r =>
+    Math.min(last.bottom, r.bottom) - Math.max(last.top, r.top) >= Math.min(last.height, r.height) / 2))
 }
 
 /** §P5-R2 — the fragment on the FIRST VISIBLE LINE (the墨章 prefix gutter's line). */

@@ -46,15 +46,12 @@ describe('Heading Reason Chip Stable Anchor V2 §4 — canonical placement', () 
       editorSafeRect: line(0, 0, 500, 900),
       preferredGapPx: 8,
     })
-    expect(p.placementMode).toBe('INLINE_RIGHT')
-    // the left is still the text right + gap; the WIDTH is what shrinks so the
-    // right edge (left + width) never crosses the safe right (500).
-    expect(p.left).toBe(408)
-    expect(p.left).toBeGreaterThanOrEqual(400 + HEADING_REASON_CHIP_MIN_GAP_PX_V2)
-    expect(p.width).toBe(92)
+    expect(p.placementMode).toBe('BELOW_LAST_LINE')
+    expect(p.left).toBe(30)
+    expect(p.width).toBe(200)
     expect(p.left + p.width).toBeLessThanOrEqual(500)
     expect(p.horizontalClampApplied).toBe(true)
-    expect(p.top).toBeLessThan(124)
+    expect(p.top).toBeGreaterThan(124)
   })
 
   it('drops to its OWN visual line when the inline room cannot hold a legible chip', () => {
@@ -74,6 +71,27 @@ describe('Heading Reason Chip Stable Anchor V2 §4 — canonical placement', () 
     expect(p.left).toBeGreaterThan(0)
     expect(p.top).toBeGreaterThan(793.825) // below the text line
     expect(p.left + p.width).toBeLessThanOrEqual(96 + HEADING_REASON_CHIP_MIN_WRAP_WIDTH_PX_V2)
+  })
+
+  it('moves the whole group when a tight previous line intrudes on the last line', () => {
+    const last = line(55, 120, 145, 138)
+    const p = computeHeadingReasonChipPlacement({
+      lastTextRect: last, fragments: [line(55, 101, 460, 121), last],
+      headingRect: line(40, 101, 480, 140), chipWidth: 210, chipHeight: 24,
+      editorSafeRect: line(0, 0, 480, 500), preferredGapPx: 8,
+    })
+    expect(p.placementMode).toBe('BELOW_LAST_LINE')
+    expect(p.left).toBe(40)
+    expect(p.top).toBeGreaterThan(last.bottom)
+  })
+
+  it.each([24, 58, 120, 210])('keeps a group in a %ipx column even when the text overflows', width => {
+    const p = computeHeadingReasonChipPlacement({
+      lastTextRect: line(60, 25, 340, 50), headingRect: line(60, 20, 60 + width, 53),
+      chipWidth: 223, chipHeight: 24, editorSafeRect: line(60, 20, 60 + width, 500), preferredGapPx: 8,
+    })
+    expect(p.placementMode).toBe('BELOW_LAST_LINE')
+    expect(p.left + p.width).toBeLessThanOrEqual(60 + width)
   })
 
   it('a long chip beside a short heading stays on the same line for every level', () => {

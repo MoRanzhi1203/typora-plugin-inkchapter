@@ -365,7 +365,7 @@ describe('V5.14-R5 §3/§7/§12/§18 — the in-body chip (host wiring)', () => 
     // the 168px clamp); with plenty of room it equals the short hint's intrinsic width.
     const chipMaxWidthPx = Number.parseFloat(chipStyleWidthClamp())
     expect(Number.isFinite(chipMaxWidthPx)).toBe(true)
-    expect(chipMaxWidthPx).toBe(computeInlineChipWidthPx('H1 前有正文'))
+    expect(chipMaxWidthPx).toBe(CHIP_EMULATED_PADDING_PX + chipText().length * CHIP_EMULATED_PER_CHAR_PX)
     expect(chipMaxWidthPx).toBeLessThanOrEqual(INLINE_CHIP_MAX_WIDTH_PX_V514R5)
     // §12 — the heading itself is untouched
     expect(w.headings[0].textContent).toBe('题目1')

@@ -173,6 +173,7 @@ export interface ReasonChipPlacementInput {
   contentRects: ReadonlyArray<HeadingRect>
   chipWidth: number
   chipHeight: number
+  headingRect?: HeadingRect
   /** Horizontal bounds the chip must stay inside. */
   editorLeft: number
   editorRight: number
@@ -205,14 +206,13 @@ export interface ReasonChipPlacement {
 export function computeHeadingReasonChipPlacement(input: ReasonChipPlacementInput): ReasonChipPlacement | null {
   if (input.contentRects.length === 0) return null
   const last = input.contentRects[input.contentRects.length - 1]
-  // §11 — Drawer 只作为“遮挡事实”收窄安全右界；它**永不**把安全右界压到 chip 宽度以下，
-  // 也不会把 chip 推到文字左侧（V2 canonical 内含结构下限 + BELOW 回退）。
-  const safeRight = input.drawerLeft != null
-    ? Math.max(input.drawerLeft, last.right + HEADING_REASON_CHIP_PREFERRED_GAP_PX_V2)
+  const safeRight = input.drawerLeft != null && input.drawerLeft > input.editorLeft
+    ? Math.min(input.editorRight, input.drawerLeft)
     : input.editorRight
   const placement = computeCanonicalHeadingReasonChipPlacement({
     lastTextRect: last,
-    headingRect: null,
+    headingRect: input.headingRect ?? null,
+    fragments: input.contentRects,
     chipWidth: input.chipWidth,
     chipHeight: input.chipHeight,
     editorSafeRect: {

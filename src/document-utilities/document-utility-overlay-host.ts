@@ -1,3 +1,4 @@
+import { HeadingBadgeLayout } from './heading-badge-layout'
 import { isRuntimeAuditConsoleRequested } from '../core/audit-console'
 import { HIDE_SOURCE_HEADING_PREFIXES_ATTRIBUTE } from '../infrastructure/native-heading-text'
 import { outlineDiagnosticByElement } from './document-diagnostic-outline-projection-v514-r2'
@@ -1002,7 +1003,6 @@ import {
   HEADING_MARKER_MIN_TEXT_GAP_PX,
   buildHeadingLocateReason,
   computeHeadingMarkerGeometry,
-  computeHeadingReasonChipPlacement,
   createHeadingMarkerV512R1GateCounters,
   headingMarkerIdentity,
   makeHeadingRect,
@@ -2634,7 +2634,6 @@ interface HeadingPassiveMarkerRecord {
 /** V5.12-R9 §6 — reason chip height (18~20px band). */
 const HEADING_REASON_CHIP_HEIGHT_PX = 20
 /** V5.14-R8 R4 §2.1 — the gap between two reason pills on the SAME heading (4~6px). */
-const HEADING_REASON_ITEM_GAP_PX = 6
 
 /**
  * Unified Geometry Transaction Closure §4/§5 — the bounded number of consecutive
@@ -2931,6 +2930,10 @@ export class DocumentUtilityOverlayHost {
    * dedupe, the `+N` group-focus timers and the badge→drawer keep-open window;
    * the host only supplies panel ports.
    */
+  private readonly headingBadgeLayout = new HeadingBadgeLayout(() => {
+    if (this.snapshot?.documentKey !== this.opts.ctx.authority.getDocumentKey()) return
+    this.runContentDocumentPaint('HEADING_MARKERS', () => this.renderHeadingDiagnosticMarkers())
+  })
   private readonly headingBadgeController = new HeadingBadgeInteractionController({
     openAndLocate: (id, identity) => this.openDiagnosticsAndLocate(id, identity),
     openAndLocateFirst: (ids, identity) => { if (ids.length) this.openDiagnosticsAndLocate(ids[0], identity) },
@@ -8441,7 +8444,11 @@ export class DocumentUtilityOverlayHost {
         if (item.diagnosticId === '') el.removeAttribute('data-ink-diagnostic-id')
         else el.setAttribute('data-ink-diagnostic-id', item.diagnosticId)
       }
-      if (el.textContent !== item.text) el.textContent = item.text
+      if (el.textContent !== item.text) {
+        const label = document.createElement('span')
+        label.textContent = item.text
+        el.replaceChildren(label)
+      }
       const tooltip = item.tooltip ?? item.text
       if (el.getAttribute('title') !== tooltip) el.setAttribute('title', tooltip)
       if (el.getAttribute('data-ink-tooltip') !== tooltip) el.setAttribute('data-ink-tooltip', tooltip)
@@ -8678,7 +8685,11 @@ export class DocumentUtilityOverlayHost {
       const numberRect = this.headingNumberRect(g.el, fragments[0] ?? null)
       const contentRect = unionHeadingNumberAndTextRects(numberRect, fragments)
       const anchorVp = this.measureLocateRect(g.el)
-      if (!contentRect || !anchorVp) continue
+      if (!contentRect || !anchorVp || !anchorVp.width || !anchorVp.height) {
+        this.headingPassiveMarkers.get(identity)?.wrapper.remove()
+        this.headingPassiveMarkers.delete(identity)
+        continue
+      }
       const hostRect = this.measureLocateRect(this.locateDocLayerHost)
       const editorLeft = hostRect ? hostRect.left : 0
       const anchorLocal = this.toDocumentLocal(makeHeadingRect({ left: anchorVp.left, top: anchorVp.top, right: anchorVp.right, bottom: anchorVp.bottom }))
@@ -8993,12 +9004,6 @@ export class DocumentUtilityOverlayHost {
       // V5.14-R5 §22 — the label-change width evidence (old long → new short).
       const chipPreviousRecord = this.headingPassiveMarkers.get(identity) ?? null
       const hostRectForChip = this.measureLocateRect(this.locateDocLayerHost)
-      // Heading Reason Chip Stable Anchor V2 §4.2 — the safe-right fallback when the
-      // document-layer host is not (yet) measurable. Never `chipWidth` (that collapsed
-      // the chip to `left = 0`).
-      const fallbackEditorWidth = typeof window !== 'undefined' && window.innerWidth > 0
-        ? window.innerWidth
-        : 1200
       // ── V5.14-R2 §P5-R2 — Heading LABEL geometry authority (ONE per heading).
       // ROOT_P5_R2: the墨章 number is an attribute-driven `::before` PREFIX gutter
       // measured on the FIRST line band (`headingNumberRect()` = headingBox.left →
@@ -9065,30 +9070,8 @@ export class DocumentUtilityOverlayHost {
       }
       this.lastHeadingVisualSnapshots.set(identity, headingVisualSnapshot)
       if (g.reasonItems.length > 0) {
-        // ── V5.14-R5 §9/§10 + V5.14-R8 R4 — the placement budget is the summed
-        // intrinsic width of EVERY label (they wrap inside the container);
-        // `max-width` is the safe-rect clamp.
-        const chipWidth = g.reasonItems.reduce((sum, it) => sum + computeInlineChipWidthPx(it.text), 0)
-          + HEADING_REASON_ITEM_GAP_PX * Math.max(0, g.reasonItems.length - 1)
-        const chipHeight = HEADING_REASON_CHIP_HEIGHT_PX
-        const drawerRect = this.drawerOpen && this.drawerEl && this.drawerEl.isConnected ? this.measureLocateRect(this.drawerEl) : null
-        const hostLocalLeft = hostRectForChip ? hostRectForChip.left : 0
-        const drawerLeftLocal = drawerRect ? drawerRect.left - hostLocalLeft : null
-        const placement = computeHeadingReasonChipPlacement({
-          contentRects: chipAnchorRects,
-          chipWidth,
-          chipHeight,
-          editorLeft: 0,
-          // Heading Reason Chip Stable Anchor V2 §4.2（ROOT_V2_A）—— 未测得 document-layer
-          // host 时**不得**把安全右界退化为 `chipWidth`（那会把 chip 折叠到 left=0）。
-          // 回退到真实视口宽度；canonical placement 内还有 `left >= last.right + 4` 的结构下限。
-          editorRight: hostRectForChip && hostRectForChip.width > 0
-            ? hostRectForChip.width
-            : fallbackEditorWidth,
-          drawerLeft: drawerLeftLocal,
-        })
-        if (placement) {
-          chipPlacementKind = placement.placement
+        const drawerRect = this.drawerOpen && this.drawerEl?.isConnected ? this.measureLocateRect(this.drawerEl) : null
+        if (hostRectForChip) {
           if (!chip) {
             chip = document.createElement('div')
             chip.className = 'inkchapter-heading-diagnostic-reason'
@@ -9104,21 +9087,13 @@ export class DocumentUtilityOverlayHost {
           // The primary (highest-severity) label drives the tooltip + audits.
           const primaryReasonText = g.reasonText ?? g.reasonItems[0].text
           chip.setAttribute('title', primaryReasonText)
-          // §4.1 — 唯一纵向规则：INLINE 时与最后一行文本**垂直居中**（用**实测**高度，
-          // 保证换行后的多行 chip 依然居中）；BELOW_LAST_LINE（独立视觉行）用 placement
-          // 给出的 line.bottom + gap。
-          const chipMaxWidth = Math.max(1, Math.round(placement.maxWidthPx))
-          chip.style.cssText = `position:absolute;left:${Math.round(placement.rect.left)}px;top:0;max-width:${chipMaxWidth}px;`
-          // ── V5.14-R5 §10/§11/§22 + V5.14-R8 §4.4 — the chip rect is the RENDERED
-          // width/height of the CURRENT (short) text, never an estimate and never a
-          // leftover from the previous long label.
+          const placement = this.headingBadgeLayout.place(chip, chipAnchor, textLocal, anchorLocal,
+            hostRectForChip, drawerRect?.left ?? null)
+          chipPlacementKind = placement.placement
           const measuredChip = this.measureLocateRect(chip)
-          const renderedChipWidth = measuredChip && measuredChip.width > 0 ? measuredChip.width : chipMaxWidth
-          const renderedChipHeight = measuredChip && measuredChip.height > 0 ? measuredChip.height : chipHeight
-          const chipTop = chipPlacementKind === 'BELOW_LAST_LINE'
-            ? placement.rect.top
-            : chipAnchorCenterY - renderedChipHeight / 2
-          chip.style.top = `${Math.round(chipTop)}px`
+          const renderedChipWidth = measuredChip?.width || placement.maxWidthPx
+          const renderedChipHeight = measuredChip?.height || placement.rect.height
+          const chipTop = placement.rect.top
           const chipGeometry = evaluateInlineChipGeometry({
             hint: primaryReasonText,
             renderedWidthPx: renderedChipWidth,
@@ -9725,6 +9700,7 @@ export class DocumentUtilityOverlayHost {
     // ── V5.14-R2 §P6 — the ONE closure: expected DiagnosticTargetProjection keys
     // reconciled against the REAL rendered passive markers read back from the
     // plugin's OWN overlay DOM (never the resolver's admitted count).
+    this.headingBadgeLayout.commit(this.headingPassiveMarkers.values())
     this.reconcileHeadingVisualClosure(collected)
     // ── V5.14-R3 §P10 — the PASSIVE/ACTIVE state authority audit. The passive
     // set is the DOCUMENT's own target set; the active emphasis is separate.
@@ -12106,8 +12082,22 @@ export class DocumentUtilityOverlayHost {
       const doc = el.ownerDocument
       const walker = doc.createTreeWalker(el, 4 /* SHOW_TEXT */)
       const range = doc.createRange()
+      // MathJax's accessibility tree paints no glyphs. Its text ranges can
+      // extend a line below the visible equation and steal the last-line anchor.
+      const math = new Set<Element>()
       let node = walker.nextNode()
       while (node) {
+        const formula = node.parentElement?.closest('[md-inline="inline_math"]')
+        if (formula) {
+          if (!math.has(formula)) {
+            math.add(formula)
+            for (const rect of Array.from(formula.getClientRects())) {
+              if (rect.width > 0 && rect.height > 0) out.push(makeHeadingRect(rect))
+            }
+          }
+          node = walker.nextNode()
+          continue
+        }
         const text = node.textContent ?? ''
         if (text.trim() !== '') {
           range.setStart(node, 0)
@@ -12662,23 +12652,8 @@ export class DocumentUtilityOverlayHost {
       adoptedPassiveChip.setAttribute('data-ink-geometry-generation', String(activeGeometryGeneration))
     } else if (reasonText) {
       const hostRect = this.measureLocateRect(this.locateDocLayerHost)
-      // V5.14-R5 §9/§10 — the same short-hint width budget as the passive path.
-      const chipWidth = computeInlineChipWidthPx(reasonText)
-      const chipHeight = HEADING_REASON_CHIP_HEIGHT_PX
-      // §11 — the Drawer is an OBSTRUCTION FACT only: it clamps the chip, never
-      // the heading content geometry.
-      const drawerRect = this.drawerOpen && this.drawerEl && this.drawerEl.isConnected ? this.measureLocateRect(this.drawerEl) : null
-      const hostLocalLeft = hostRect ? hostRect.left : 0
-      const drawerLeftLocal = drawerRect ? drawerRect.left - hostLocalLeft : null
-      const placement = computeHeadingReasonChipPlacement({
-        contentRects: localFragments,
-        chipWidth,
-        chipHeight,
-        editorLeft: 0,
-        editorRight: hostRect ? hostRect.width : chipWidth,
-        drawerLeft: drawerLeftLocal,
-      })
-      if (placement) {
+      const drawerRect = this.drawerOpen && this.drawerEl?.isConnected ? this.measureLocateRect(this.drawerEl) : null
+      if (hostRect) {
         const chip = document.createElement('div')
         chip.className = 'inkchapter-heading-diagnostic-reason'
         chip.setAttribute('data-inkchapter-owned', 'heading-diagnostic')
@@ -12693,19 +12668,13 @@ export class DocumentUtilityOverlayHost {
             tooltip: reasonTooltip,
           },
         ])
-        // V5.14-R8 §4.4 — max-width 由 placement 的有界宽度给出（永不越过安全右界），
-        // 文案换行不 ellipsis；top 用**实测**高度重新居中（避免换行后偏移）。
-        const chipMaxWidth = Math.max(1, Math.round(placement.maxWidthPx))
-        chip.style.cssText = `position:absolute;left:${Math.round(placement.rect.left)}px;top:0;max-width:${chipMaxWidth}px;`
         wrapper.appendChild(chip)
-        // V5.14-R5 §10/§11 — the rect uses the RENDERED width/height of the short hint.
+        const placement = this.headingBadgeLayout.place(chip, localFragments[localFragments.length - 1] ?? union,
+          localFragments, anchorLocal, hostRect, drawerRect?.left ?? null)
         const measuredChip = this.measureLocateRect(chip)
-        const renderedChipWidth = measuredChip && measuredChip.width > 0 ? measuredChip.width : chipMaxWidth
-        const renderedChipHeight = measuredChip && measuredChip.height > 0 ? measuredChip.height : chipHeight
-        const chipTop = placement.placement === 'BELOW_LAST_LINE'
-          ? placement.rect.top
-          : (placement.rect.top + chipHeight / 2) - renderedChipHeight / 2
-        chip.style.top = `${Math.round(chipTop)}px`
+        const renderedChipWidth = measuredChip?.width || placement.maxWidthPx
+        const renderedChipHeight = measuredChip?.height || placement.rect.height
+        const chipTop = placement.rect.top
         reasonChipRect = makeHeadingRect({
           left: placement.rect.left,
           top: chipTop,
@@ -13143,6 +13112,7 @@ export class DocumentUtilityOverlayHost {
     for (const rec of this.headingPassiveMarkers.values()) {
       try { rec.wrapper.remove() } catch { /* noop */ }
     }
+    this.headingBadgeLayout.clear()
     this.headingPassiveMarkers.clear()
     // V5.14-R8 §7.3 — teardown ends the ACTIVE interaction authority (version++).
     this.clearHeadingActiveEmphasis()

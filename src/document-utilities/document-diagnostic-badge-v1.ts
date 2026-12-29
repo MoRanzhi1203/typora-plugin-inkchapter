@@ -97,12 +97,11 @@ function semanticBadgeKey(code: string, label: string, targetIdentity: string): 
 }
 
 /**
- * R14 §6.4 — stable priority bands. Lower number = higher priority.
- * P0 level gap / double number / conflict, P1 order/mismatch/missing,
- * P2 manual/format, P3 duplicate, P4 completeness, P5 everything else.
+ * Structure precedes parentage, numbering, completeness and formatting.
  */
 export const HEADING_BADGE_PRIORITY: Readonly<Record<string, number>> = {
-  HEADING_LEVEL_GAP: 0,
+  HEADING_LEVEL_GAP: -2,
+  OBJECT_NUMBER_SCOPE_MISSING_LEVEL: -1,
   HEADING_DOUBLE_NUMBER_PREFIX: 0,
   HEADING_AUTO_NUMBER_CONFLICT: 0,
   HEADING_NUMBER_SEQUENCE_INVALID: 1,

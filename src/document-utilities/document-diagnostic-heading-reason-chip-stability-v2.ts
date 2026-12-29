@@ -18,9 +18,7 @@
  *              fact 仍参与 reconcile / 进入 audit（跨文档污染）。
  *
  * 本模块给出唯一 authority：
- *  1. `computeHeadingReasonChipPlacement`（V2）—— **恒为 INLINE_RIGHT**，纵向与最后一行文本
- *     居中，横向只做 clamp；结构不变量 `left >= lastTextRect.right + MIN_GAP` 使 `left=0`
- *     在数学上不可能出现。**不存在 next-line fallback**。
+ *  1. 整组能放下才同行，否则移到标题下方并按可用宽度折行。
  *  2. `computeHeadingVisualDirtyTargets` —— 每次 interaction 只 dirty 受影响 target。
  *  3. `partitionVisualFactsByDocumentKey` / `countForeignVisualFacts` —— 跨文档隔离。
  *  4. `evaluateHeadingReasonChipStability` —— post-reflow 真实视觉闭环（消除 false PASS）。
@@ -48,12 +46,6 @@ export const HEADING_REASON_CHIP_ANCHOR_TOLERANCE_PX_V2 = 1
 /** §10.2 — 纵向居中容差。 */
 export const HEADING_REASON_CHIP_CENTER_TOLERANCE_PX_V2 = 2
 
-/**
- * V5.14-R8 §4.4 — 行内右侧仍可容纳一个**可读** chip 的最小宽度。低于此值时，
- * 再横向 clamp 只会让 chip 越过编辑器可视右界（Drawer / 内容区）——因此改为
- * “独立视觉行”（标题最后一行下方），left 取文字左缘，绝不归零。
- */
-export const HEADING_REASON_CHIP_MIN_INLINE_WIDTH_PX_V2 = 72
 /** V5.14-R8 §4.4 — 独立视觉行与最后一行文字底部的垂直间距。 */
 export const HEADING_REASON_CHIP_BELOW_GAP_PX_V2 = 6
 /** V5.14-R8 §4.4 — 独立视觉行的最小换行宽度（极端窄宽度下的腿脚）。 */
@@ -69,13 +61,14 @@ export interface HeadingReasonChipRectLike {
 export interface HeadingReasonChipPlacementInput {
   /** 最后一行可见文本 rect（唯一锚点来源）。 */
   lastTextRect: HeadingReasonChipRectLike
-  /** 所属标题 block rect（仅作事实记录 / 诊断用，不参与水平 clamp）。 */
+  /** 所属标题 block rect（换行时从标题内容区起点开始）。 */
   headingRect: HeadingReasonChipRectLike | null
   chipWidth: number
   chipHeight: number
   /** 水平安全区（编辑器可视内容区）。null / 退化 rect 不得把 chip 压到文字左侧。 */
   editorSafeRect: HeadingReasonChipRectLike | null
   preferredGapPx: number
+  fragments?: readonly HeadingReasonChipRectLike[]
 }
 
 /** §4.3 — 两种合法放置：同行右侧 / 标题最后一行下方的独立视觉行。 */
@@ -106,7 +99,7 @@ export interface HeadingReasonChipPlacement {
  *  - `left >= lastTextRect.right + MIN_GAP`（INLINE）或 `left = max(safeLeft, line.left)`（BELOW）；
  *    结构性地杜绝 `left = 0` 的 next-line fallback（ROOT_V2_A 保持修复）。
  *  - INLINE：`top` 与最后一行垂直居中；`left + width <= editorSafeRect.right`（右界被真正遵守）。
- *  - BELOW：`top = line.bottom + belowGap`，只在行内右侧无法容纳一个可读 chip 时使用。
+ *  - BELOW：`top = line.bottom + belowGap`，只在行内右侧无法容纳整组徽章 时使用。
  */
 export function computeHeadingReasonChipPlacement(
   input: HeadingReasonChipPlacementInput,
@@ -119,37 +112,32 @@ export function computeHeadingReasonChipPlacement(
   const centeredTop = line.top + ((line.bottom - line.top) - input.chipHeight) / 2
 
   const safeLeft = input.editorSafeRect ? input.editorSafeRect.left : 0
-  // §4.2 —— 结构下限：chip 永远在文字右侧至少 MIN_GAP；一个未测量 / 退化的
-  // safe rect 不得把 chip 折叠到 0（ROOT_V2_A 的直接修复）。
-  const structuralFloor = line.right + HEADING_REASON_CHIP_MIN_GAP_PX_V2
-  const rawSafeRight = input.editorSafeRect ? input.editorSafeRect.right : preferredLeft + input.chipWidth
-  const safeRight = Math.max(rawSafeRight, structuralFloor + 1)
-
-  const inlineRoom = safeRight - preferredLeft
-  const legibleInlineWidth = Math.min(input.chipWidth, HEADING_REASON_CHIP_MIN_INLINE_WIDTH_PX_V2)
-  if (inlineRoom >= legibleInlineWidth) {
-    // ── INLINE_RIGHT —— 左边缘恒为文字右缘 + gap（不再 clamp 到安全右界，因为宽度
-    // 被有界化），右边缘 = left + width <= safeRight。宽度不足时 chip 内部换行。
-    const width = Math.min(input.chipWidth, Math.max(inlineRoom, 0))
+  const safeRight = input.editorSafeRect?.right ?? preferredLeft + input.chipWidth
+  // Tight line heights can leave the previous line in the inline pill's band.
+  const collision = input.fragments?.some(r => r.right > preferredLeft && r.left < preferredLeft + input.chipWidth &&
+    r.bottom > centeredTop && r.top < centeredTop + input.chipHeight)
+  if (!collision && preferredLeft + input.chipWidth <= safeRight) {
+    const width = input.chipWidth
     return {
       left: preferredLeft,
       top: centeredTop,
       width,
       requestedWidth: input.chipWidth,
       gapPx: preferredGap,
-      horizontalClampApplied: width < input.chipWidth - 0.5,
+      horizontalClampApplied: false,
       placementMode: 'INLINE_RIGHT',
     }
   }
 
   // ── BELOW_LAST_LINE —— 行内右侧放不下一个可读 chip：放到标题最后一行下方的独立
   // 视觉行。left 取文字左缘（真实标题内容左界，绝不归零），宽度受安全右界限制。
-  const baseLeft = Math.max(safeLeft, line.left)
-  const belowRoom = Math.max(safeRight - baseLeft, HEADING_REASON_CHIP_MIN_WRAP_WIDTH_PX_V2)
+  const baseLeft = Math.max(safeLeft, input.headingRect?.left ?? Math.min(line.left, Math.max(safeLeft, safeRight - 1)))
+  const belowRoom = Math.max(safeRight - baseLeft, 1)
   const belowWidth = Math.min(input.chipWidth, belowRoom)
   return {
     left: baseLeft,
-    top: line.bottom + HEADING_REASON_CHIP_BELOW_GAP_PX_V2,
+    top: (input.fragments?.reduce((y, r) => Math.max(y, r.bottom), line.bottom) ?? line.bottom)
+      + HEADING_REASON_CHIP_BELOW_GAP_PX_V2,
     width: belowWidth,
     requestedWidth: input.chipWidth,
     gapPx: 0,

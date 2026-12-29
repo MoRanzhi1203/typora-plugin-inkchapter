@@ -3289,7 +3289,7 @@ body.ink-console-docked::after {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 4px 6px;
   width: max-content;
   max-width: none;
   box-sizing: border-box;
@@ -3301,19 +3301,19 @@ body.ink-console-docked::after {
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  max-width: min(180px, 100%);
+  flex: none;
+  max-width: 100%;
   min-width: 0;
-  min-height: 20px;
-  padding: 1px 8px;
+  min-height: 24px;
+  padding: 2px 8px;
   border: 1px solid var(--ink-diagnostic-badge-summary-border);
-  border-radius: 9px;
+  border-radius: 999px;
   box-shadow: none;
   font-size: 12px;
   font-weight: 500;
   line-height: 18px;
   letter-spacing: 0;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   text-align: center;
   overflow: visible;
   user-select: none;
@@ -3321,6 +3321,11 @@ body.ink-console-docked::after {
   color: var(--ink-diagnostic-badge-summary-text);
   background-color: var(--ink-diagnostic-badge-summary-bg);
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+.inkchapter-heading-diagnostic-reason__item > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* §4 — severity semantics are PER BADGE (a heading may mix error/warning/info). */
 .inkchapter-heading-diagnostic-reason__item[data-ink-diagnostic-severity='error'] {
