@@ -543,8 +543,8 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.service.planCurrent()?.headings[1].detected?.raw).toBe('1. ')
     const next = original + '\r\n\r\n## Added'
     h.setMarkdown(next); h.fireEdit(); vi.advanceTimersByTime(1200)
-    expect(h.markdown()).toBe(to.enabled ? next.replace('## Added','## 2. Added') : next)
-    expect(h.writes).toHaveLength(to.enabled ? 1 : 0)
+    expect(h.markdown()).toBe(to.enabled && to.headingNumberingVisible ? next.replace('## Added','## 2. Added') : next)
+    expect(h.writes).toHaveLength(to.enabled && to.headingNumberingVisible ? 1 : 0)
     h.service.dispose()
   })
 
@@ -591,7 +591,7 @@ describe('R08 — number persistence runtime service', () => {
       expect(h.service.planCurrent()?.headings.map(row => row.detected)).toEqual([null, null, null])
       expect(h.writes).toEqual([])
       h.fireSave()
-      expect(h.writes).toEqual(enabled ? ['# Book\n## 1. First\n### 1.1 Nested'] : [])
+      expect(h.writes).toEqual(enabled && headingNumberingVisible ? ['# Book\n## 1. First\n### 1.1 Nested'] : [])
     }
   })
 
@@ -703,6 +703,12 @@ describe('R08 — number persistence runtime service', () => {
     h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.writes).toEqual([])
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    if (!visible) {
+      vi.advanceTimersByTime(600); h.fireSave()
+      expect(h.writes).toEqual([])
+      expect(heading.enabled).toBe(true)
+      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    }
     expect(h.writes).toEqual([expected])
     h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.markdown()).toBe(expected)
@@ -849,6 +855,12 @@ describe('R08 — number persistence runtime service', () => {
       heading.enabled = enabled; h.service.refreshEditor(); vi.advanceTimersByTime(100)
     }
     expect(h.writes).toEqual([])
+    if (!visible) {
+      vi.advanceTimersByTime(600); h.fireSave()
+      expect(h.writes).toEqual([])
+      expect(heading.enabled).toBe(true)
+      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    }
     vi.advanceTimersByTime(600); h.fireSave()
     expect(h.writes).toEqual([
       join('# Book', '', '## 1. Chapter', '', '### 1.1 Section', '#### 1.1.1 Detail', '##### 1.1.1.1 Example', '###### 1.1.1.1.1 Note') + tail,
@@ -865,6 +877,12 @@ describe('R08 — number persistence runtime service', () => {
     h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.writes).toEqual([])
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
+    if (!visible) {
+      vi.advanceTimersByTime(600); h.fireSave()
+      expect(h.writes).toEqual([])
+      expect(heading.enabled).toBe(true)
+      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    }
     expect(h.writes).toEqual(['# Book\r\n## 1. E\r\n## 2. B\r\n### 2.1 C\r\n### 2.2 New\r\n## 3. A' + tail])
   })
 

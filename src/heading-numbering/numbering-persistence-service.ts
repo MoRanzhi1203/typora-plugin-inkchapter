@@ -12,6 +12,7 @@
  *   - feature-off never deletes persisted numbers.
  */
 
+import { headingNumberingState } from './heading-numbering-state'
 import { onlyTableStyleChanged } from './document-properties'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
@@ -275,10 +276,11 @@ export class NumberingPersistenceService {
     const current = this.captureSession()
     if (!current()) { this.view.clear(); return }
     const settings = this.deps.getHeadingSettings()
+    const { canAutoMaintain, canShowNumbering } = headingNumberingState(settings)
     const rules = automaticHeadingRules(settings)
     const previous = this.baseline
     const sourceView = typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')
-    if (!settings.enabled && previous?.current()) {
+    if (!canAutoMaintain && previous?.current()) {
       if (previous.enabled) this.maintenanceEpoch++
       this.writtenRows = undefined
       this.pendingStructure = false
@@ -292,9 +294,9 @@ export class NumberingPersistenceService {
       if (plan && current()) {
         // Opening or rebinding a draft establishes the comparison baseline only.
         // Even a fully unnumbered draft must stay clean until a structural edit or save.
-        this.baseline = { current, plan, enabled: settings.enabled, rules }
+        this.baseline = { current, plan, enabled: canAutoMaintain, rules }
       }
-    } else if (settings.enabled && (!previous.enabled || previous.rules !== rules)) {
+    } else if (canAutoMaintain && (!previous.enabled || previous.rules !== rules)) {
       this.maintenanceEpoch++
       if (!previous.enabled && previous.rules === rules) {
         // The pre-pause snapshot can still prove exact surviving rows. The
@@ -309,7 +311,7 @@ export class NumberingPersistenceService {
       previous.enabled = true; previous.rules = rules
       this.scheduleAutoSync(true)
     }
-    this.view.sync(settings.headingNumberingVisible === false, () => {
+    this.view.sync(!canShowNumbering, () => {
       if (!current()) return null
       const base = this.baseline
       if (!base?.current()) return null
@@ -518,7 +520,7 @@ export class NumberingPersistenceService {
   }
 
   canProtectPrefix(): boolean {
-    if (!this.isCurrentEditor() || !this.deps.getHeadingSettings().enabled) return false
+    if (!this.isCurrentEditor() || !headingNumberingState(this.deps.getHeadingSettings()).canAutoMaintain) return false
     const settings = this.getSettings()
     return this.permitsMaintenance(settings) && settings.protectManagedNumbers !== false
   }
@@ -617,7 +619,7 @@ export class NumberingPersistenceService {
 
   private resolveWriteState(persistence: NumberingPersistenceSettings): HeadingNumberWriteState {
     const headingSettings = this.deps.getHeadingSettings()
-    if (headingSettings.enabled !== true) return 'NOT_APPLICABLE'
+    if (!headingNumberingState(headingSettings).canAutoMaintain) return 'NOT_APPLICABLE'
     if (persistence.storageMode !== 'source') return 'RENDER_ONLY'
     if (this.writing) return 'WRITING'
     if (this.sourceUnavailable) return 'BLOCKED_NO_WRITE_API'
@@ -1143,10 +1145,13 @@ export class NumberingPersistenceService {
     const writeRevision = this.deps.automaticWriteRevision?.()
     const maintenanceEpoch = this.maintenanceEpoch
     const original = this.deps.getHeadingSettings()
+    if (AUTOMATIC_SYNC_REASONS.has(reason) && !headingNumberingState(original).canAutoMaintain) {
+      return this.skipped(reason, 'NUMBERING_DISABLED', '自动维护已暂停，源码编号保持不变')
+    }
     const automaticCurrent = () => {
       if (!automatic) return true
       const now = this.deps.getHeadingSettings()
-      return this.live && this.baseline?.current() && now.enabled && maintenanceEpoch === this.maintenanceEpoch &&
+      return this.live && this.baseline?.current() && headingNumberingState(now).canAutoMaintain && maintenanceEpoch === this.maintenanceEpoch &&
         writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
         automaticHeadingRules(now) === automaticHeadingRules(original) &&
         !(this.baseline.resuming && this.editorHasFocus()) &&
@@ -1403,14 +1408,14 @@ export class NumberingPersistenceService {
     const blocked = () => epoch !== this.maintenanceEpoch || revision === null || revision !== this.deps.automaticWriteRevision?.()
     if (blocked()) { this.cancelEdit(); this.pendingStructure = false; return }
     if (this.live) {
-      if (!this.deps.getHeadingSettings().enabled || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
+      if (!headingNumberingState(this.deps.getHeadingSettings()).canAutoMaintain || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
       this.pendingStructure ||= force
       this.cancelEdit()
       const current = this.captureSession()
       this.autoTimer = setTimeout(() => {
         this.autoTimer = null
         if (blocked()) { this.pendingStructure = false; return }
-        if (!current() || !this.deps.getHeadingSettings().enabled || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
+        if (!current() || !headingNumberingState(this.deps.getHeadingSettings()).canAutoMaintain || (typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on'))) return
         const markdown = this.deps.getMarkdown()
         if (markdown == null) return
         const prior = this.baseline?.current() ? this.baseline.plan : undefined
