@@ -1100,6 +1100,89 @@ describe('R08 — number persistence runtime service', () => {
     expect(heading.enabled).toBe(false)
   })
 
+  it.each([2, 3, 4])('NUM-01..03 drops a generated H%i prefix across a gap and restores legal siblings', level => {
+    const path = ['# Book', '## Root', '### Branch', '#### Leaf'].slice(0, level)
+    const marker = '#'.repeat(level)
+    const h = createHarness([...path, marker + ' **Target**', marker + '# Next'].join('\n'))
+    h.service.bindEditor()
+    h.service.refreshNumbering()
+    const generated = h.markdown().split('\n')
+    expect(generated[level]).toMatch(/2\.? \*\*Target/)
+    generated[level] = '##' + generated[level]
+    h.setMarkdown(generated.join('\n'))
+    h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
+    const fixed = h.markdown().split('\n')
+    expect(fixed[level]).toBe(marker + '## **Target**')
+    expect(fixed[level + 1]).toBe(marker + '# ' + Array(level).fill('1').join('.') + ' Next')
+    h.setMarkdown(h.markdown().replace(marker + '## **Target**', marker + '# **Target**'))
+    h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
+    expect(h.markdown().split('\n')[level]).toBe(marker + '# ' + Array(level).fill('1').join('.') + ' **Target**')
+    expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+  })
+
+  it.each(['manual', 'resume', 'hidden', 'auto'])('NUM-04..13 reclassifies the entire orphan subtree on %s', mode => {
+    const heading = { enabled: true, headingNumberingVisible: true }
+    const initial = '# Book\n## A\n### B\n#### C\n##### D\n###### E\n### F'
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    h.service.refreshNumbering()
+    heading.enabled = mode !== 'manual' && mode !== 'resume'
+    heading.headingNumberingVisible = mode !== 'hidden'
+    h.service.refreshEditor()
+    const orphan = h.markdown().replace('### 1.1 B\n', '')
+    h.setMarkdown(orphan); h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
+    if (mode !== 'auto') expect(h.markdown()).toBe(orphan)
+    if (mode === 'manual') h.service.refreshNumbering()
+    else {
+      heading.enabled = heading.headingNumberingVisible = true
+      h.service.refreshEditor(); vi.advanceTimersByTime(800)
+    }
+    expect(h.markdown()).toBe('# Book\n## 1. A\n#### C\n##### D\n###### E\n### 1.1 F')
+    expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+    h.setMarkdown(h.markdown().replace('#### C', '### B\n#### C'))
+    h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
+    if (mode === 'manual') h.service.refreshNumbering()
+    expect(h.markdown()).toBe(h.writes[0])
+  })
+
+  it.each(['4. **Unknown**', '3.14 data', '1.1 GB', '2026 年', '3D model', '1.1 unknown'])(
+    'NUM-14 never adopts an orphan prefix from syntax alone (%s)', title => {
+      const initial = '# Book\n## 1. A\n#### ' + title + '\n\n4.1 样本记录\n\n~~~md\n#### 4. Ignored\n~~~\n'
+      const h = createHarness(initial)
+      h.service.bindEditor()
+      h.service.refreshNumbering(); h.fireSave()
+      expect(h.markdown()).toBe(initial)
+    })
+
+  it('refuses to strip edited or duplicated numbers and unowned former valid numbers', () => {
+    for (const change of ['#### 7. B', '#### 2. B\n#### 2. B', '#### 2. Edited']) {
+      const h = createHarness('# Book\n## A\n## B')
+      h.service.bindEditor()
+      h.service.refreshNumbering()
+      const edited = h.markdown().replace('## 2. B', change)
+      h.setMarkdown(edited); h.fireSave(); h.service.refreshNumbering()
+      expect(h.markdown()).toBe(edited)
+    }
+    const user = createHarness('# Book\n## 1. A\n## 2. B')
+    user.service.bindEditor()
+    user.setMarkdown('# Book\n## 1. A\n#### 2. B')
+    user.fireSave(); user.service.refreshNumbering()
+    expect(user.writes).toEqual([])
+  })
+
+  it('NUM-20 restores H1-rooted legal numbering after moving a generated branch', () => {
+    const heading = { enabled: true, numberingStart: 'h1' as const }
+    const h = createHarness('# Alpha\n## Beta\n### Gamma\n# Delta', { heading })
+    h.service.bindEditor(); h.service.refreshNumbering()
+    const rows = h.markdown().split('\n')
+    h.setMarkdown([rows[0], rows[1], rows[3], rows[2]].join('\n'))
+    h.fireSave()
+    expect(h.markdown().split('\n')[3]).toBe('### Gamma')
+    h.setMarkdown(h.markdown().replace('### Gamma', '## Parent\n### Gamma'))
+    h.fireSave()
+    expect(h.markdown()).toContain('## 2.1 Parent\n### 2.1.1 Gamma')
+  })
+
   it('auto-edit sync ignores body-only typing', () => {
     const harness = createHarness(['# 文档', '## 研究背景'].join('\n'))
     harness.service.writeNumbersToSource()

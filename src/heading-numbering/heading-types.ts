@@ -8,6 +8,7 @@ export interface HeadingDescriptor {
 }
 
 export interface NumberedHeading extends HeadingDescriptor {
+  gap?: import('./heading-structure').HeadingGap
   counters: readonly number[]
   /** Semantic number label (without gap). Example: "一、", "1.1", "第一章" */
   label: string

@@ -216,6 +216,20 @@ export class NumberingPersistenceService {
     return { before, after, headingsBefore, headingsAfter }
   }
 
+  private writtenHeadingTitles() {
+    const proof = this.writtenPrefixes
+    if (!proof?.current()) return undefined
+    const titles = new Map<string, string>()
+    const seen = new Set<string>()
+    for (const h of parseMarkdownHeadings(proof.markdown).headings) {
+      const title = proof.titles.get(h.line - 1)
+      if (seen.has(h.text)) titles.delete(h.text)
+      else if (title) titles.set(h.text, title)
+      seen.add(h.text)
+    }
+    return titles
+  }
+
   private demotedPrefixes(markdown: string) {
     const proof = this.writtenPrefixes
     const replacements = new Map<number, string>()
@@ -1187,7 +1201,8 @@ export class NumberingPersistenceService {
       reviewedLines: reviewed && new Set(reviewed.map(p => p.line)),
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
       writtenAlphabeticRows: this.writtenAlphabeticRows,
-      ownership: automatic ? undefined : getDocumentOwnership(this.getConfig(), documentKey),
+      ownership: getDocumentOwnership(this.getConfig(), documentKey),
+      writtenTitles: automatic || refresh ? this.writtenHeadingTitles() : undefined,
       ...(full && this.baseline ? { reconcileAll: true, changedLevelLines: this.changedLevels(this.baseline.plan, parseMarkdownHeadings(markdown).headings) }
         : automatic ? this.continuity(markdown) : {}),
       overrideEntries: overrides.entries,

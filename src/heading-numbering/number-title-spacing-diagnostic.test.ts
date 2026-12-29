@@ -240,9 +240,10 @@ describe('numberTitleSpacing value domain', () => {
     // which is built by the engine without leading spaces
     const levels = getPresetLevels('chinese-chapter')
     const s = makeSettings('custom', 'h1', levels)
-    const r = computeHeadingNumbering([hd('第一节标题', 2, 1)], s)
-    expect(r[0].label).toBe('第一节')
-    expect(r[0].label.startsWith(' ')).toBe(false)
+    const r = computeHeadingNumbering([hd('章', 1, 0), hd('第一节标题', 2, 1)], s)
+    expect(r[1].label).toBe('第一节')
+    expect(r[1].label.startsWith(' ')).toBe(false)
+    expect(computeHeadingNumbering([hd('第一节标题', 2, 1)], s)[0].label).toBe('')
   })
 })
 

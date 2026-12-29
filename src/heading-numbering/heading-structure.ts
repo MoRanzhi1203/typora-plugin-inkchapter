@@ -10,6 +10,30 @@ export function resolveHeadingStructure(settings: { numberingStart?: NumberingSt
 
 export type ResolvedHeadingStructure = ReturnType<typeof resolveHeadingStructure>
 
+export interface HeadingGap {
+  reason: 'MISSING_PARENT' | 'INVALID_ANCESTOR'
+  validThrough: number
+}
+
+/** One bounded ancestry stack per traversal. A nonzero counter, a configured
+ * start value or a previous sibling cannot stand in for an actual parent. */
+export function headingAncestry(start: NumberingStart) {
+  const root = resolveHeadingStructure({ numberingStart: start }).numberingRootPhysicalLevel
+  const stack: Array<HeadingGap | null> = []
+  return (level: number): HeadingGap | undefined => {
+    while (stack.length >= level) stack.pop()
+    const parent = stack[level - 2]
+    let gap: HeadingGap | undefined
+    if (level > root && parent !== null) {
+      let validThrough = root - 1
+      while (stack[validThrough] === null) validThrough++
+      gap = { reason: parent ? 'INVALID_ANCESTOR' : 'MISSING_PARENT', validThrough }
+    }
+    stack[level - 1] = gap ?? null
+    return gap
+  }
+}
+
 /** Style slot index: 1-5 are shared, 6 is available only with H1 numbering. */
 export type StyleSlot = 1 | 2 | 3 | 4 | 5 | 6
 

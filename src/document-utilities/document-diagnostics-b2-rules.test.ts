@@ -203,6 +203,15 @@ describe('B2b — effective heading number sequence', () => {
     expect(codes(d)).not.toContain('HEADING_NUMBER_SEQUENCE_INVALID')
   })
 
+  it('continues the valid sequence after a gap and its descendants', () => {
+    const d = run({
+      markdown: '## A\n\n#### Gap\n\n##### Child\n\n## B\n',
+      headings: [h(2, [1]), h(4, [1], false), h(5, [1], false), h(2, [2])],
+    })
+    expect(codes(d)).toContain('HEADING_LEVEL_GAP')
+    expect(codes(d)).not.toContain('HEADING_NUMBER_SEQUENCE_INVALID')
+  })
+
   it('leaves a level jump to HEADING_LEVEL_GAP instead of double-reporting', () => {
     const d = run({
       markdown: '# A\n\n### C\n',

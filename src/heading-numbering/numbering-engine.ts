@@ -12,6 +12,7 @@ import type {
   NumberTokenStyle,
 } from './heading-types'
 import { HEADING_LEVELS, generateStableId } from './heading-types'
+import { headingAncestry } from './heading-structure'
 import { formatToken } from './token-formatter'
 
 /**
@@ -168,12 +169,19 @@ export function computeHeadingNumbering(
   }
   const policy = counterPolicy ?? 'skip'
   const unnumberedSet = new Set<HeadingLevel>()
+  const ancestry = headingAncestry(settings.numberingStart ?? 'h2')
 
   return headings
     .filter((h) => h.level <= settings.maxDepth)
     .map((h) => {
       const idx = h.level - 1
       const style = levelStyles[h.level]
+
+      const gap = ancestry(h.level)
+      if (gap) {
+        const path = counters.slice(0, h.level).fill(0, gap.validThrough)
+        return { ...h, gap, counters: path, label: '', labelGap: 'none' }
+      }
 
       // ── Check per-heading override ──────────────────
       const overrideMode = overrideMap?.get(h.key)

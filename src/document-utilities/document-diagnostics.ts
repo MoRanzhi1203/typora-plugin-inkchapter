@@ -3247,8 +3247,8 @@ export function computeDocumentDiagnostics(
     }
     // B2b — effective heading NUMBER sequence (canonical display path). This is
     // NOT a re-derivation: only `counted` headings with an authority-provided
-    // path participate. A level-gap is owned by HEADING_LEVEL_GAP and resets the
-    // sequence baseline, so the two rules never double-report the same jump.
+    // path participate. A gap consumes no ordinal. Keep the valid parent and
+    // sibling sequence so that returning to H2 after H2 → H4 expects chapter 2.
     const lastNumberByDepth: number[] = []
     let prevLevelForSequence: number | null = null
     const numbering = input.headingNumberPersistence?.settings
@@ -3256,10 +3256,8 @@ export function computeDocumentDiagnostics(
     for (const h of checkSequence ? input.headings : []) {
       const levelGap = prevLevelForSequence != null && h.level > prevLevelForSequence + 1
       prevLevelForSequence = h.level
-      if (levelGap) {
-        lastNumberByDepth.length = 0
-        continue
-      }
+      if (levelGap) continue
+      if (h.level === 1 && !h.counted) lastNumberByDepth.length = 0
       if (h.counted !== true) continue
       const path = h.displayCountedPath
       if (path == null || path.length === 0) continue

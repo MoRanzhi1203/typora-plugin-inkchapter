@@ -138,15 +138,15 @@ describe('ZERO — strict missing-level display (no zero-fill / no gap compressi
     expect(physical[1].label).toBe('') // no fabricated 0.1 / 1.0
   })
 
-  it('ZERO-3: loose mode keeps its own (pre-existing) physical display — strict suppression never applies', () => {
+  it('ZERO-3: H1 numbering also requires the physical parent', () => {
     const physical = computeHeadingNumbering(
       [hd('c', 1), hd('s', 3)],
       settings('h1'),
     )
     expect(physical[0].label).toBe('1')
-    // Loose physical display is unchanged by Phase 7R.3.7 (strict-only policy):
-    // the H3 still renders a label (no strict missing-parent suppression).
-    expect(physical[1].label).not.toBe('')
+    expect(physical[1].gap?.reason).toBe('MISSING_PARENT')
+    expect(physical[1].label).toBe('')
+    expect(computeHeadingNumbering([hd('c', 1), hd('p', 2), hd('s', 3)], settings('h1'))[2].label).toBe('1.1.1')
   })
 })
 

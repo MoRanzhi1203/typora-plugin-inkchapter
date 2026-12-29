@@ -23,6 +23,7 @@ import type { UnnumberedCounterPolicy, HeadingNumberingSettings } from './headin
 import type { HeadingOverrideMap } from './numbering-engine'
 import { computeHeadingNumbering } from './numbering-engine'
 import { appendixMarker, toAlpha } from './heading-number-style-detection'
+import { headingAncestry } from './heading-structure'
 import { resolveSemanticRoles } from './semantic-heading-resolver'
 import type {
   HeadingLevel,
@@ -81,6 +82,7 @@ export function computeSemanticHeadingNumbers(
 ): SemanticHeadingNumberState[] {
   const { startAt, sourceRevision, overrideMap, counterPolicy = 'skip', physicalStartAt, physicalPathsByKey } = options
   const roles = resolveSemanticRoles(headings, mode)
+  const ancestry = headingAncestry(mode)
 
   // nextOrdinal[i] = next ordinal to assign at effective depth i+1.
   const nextOrdinal: number[] = []
@@ -104,6 +106,7 @@ export function computeSemanticHeadingNumbers(
   resetPhysical(0)
 
   return roles.map((role, index) => {
+    const gap = ancestry(role.physicalLevel)
     const depth = role.effectiveDepth
     const isTitle = role.semanticRole === 'document-title' || depth < 1
 
@@ -171,13 +174,16 @@ export function computeSemanticHeadingNumbers(
     }
     resetPhysical(role.physicalLevel)
 
-    const path = physicalPathsByKey?.get(role.stableIdentity) ?? [...currentPhysical]
+    const displayed = physicalPathsByKey?.get(role.stableIdentity)
+    const path = displayed ?? [...currentPhysical]
     const chapter = path[role.physicalLevel - 1]
     const appendixLetter = role.semanticRole === 'chapter' && chapter != null && !isUnnumbered
       ? options.appendixPreset ? toAlpha(chapter) : appendixMarker(headings[index].text)?.[2]
       : undefined
     const ordinalByDepth = currentCounted.slice(0, depth)
-    const displayCountedPath = ordinalByDepth.filter((v): v is number => v !== null)
+    // Captions retain their configured semantic scopes, including compressed
+    // branches. Heading diagnostics follow the displayed physical hierarchy.
+    const displayCountedPath = (displayed ?? ordinalByDepth).filter((v): v is number => v !== null)
 
     return {
       stableIdentity: role.stableIdentity,
@@ -193,12 +199,15 @@ export function computeSemanticHeadingNumbers(
       displayCountedPath,
       ...(appendixLetter && { appendixLetter }),
       physicalPathByLevel: path,
-      physicalPathCanonical: physicalPathsByKey != null,
+      // Loose caption presets have always compressed branches. A gap has no
+      // displayed heading path, so let those presets use their semantic scope.
+      // Explicit physical scopes still read the truncated path above.
+      physicalPathCanonical: displayed != null && !(gap && mode === 'h1'),
       logicalOrdinal: ownOrdinal,
       chapterOrdinal: ordinalByDepth[0] ?? null,
       sectionOrdinal: ordinalByDepth[1] ?? null,
       sourceRevision,
-      counted: ownOrdinal !== null,
+      counted: ownOrdinal !== null && !gap,
       countingReason,
     }
   })
@@ -222,8 +231,7 @@ export function computeSemanticHeadingNumbers(
  *   - strict mode truncates the path at the FIRST missing intermediate level
  *     (the display engine suppresses zero-filled paths entirely).
  *
- * Loose mode keeps the dense visible path (no zero-fill suppression), matching
- * its display behavior.
+ * In either mode, invalid paths retain only the structurally valid prefix.
  */
 export function computePhysicalHeadingPaths(
   headings: readonly PhysicalHeading[],

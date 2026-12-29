@@ -175,6 +175,7 @@ export interface PlannedHeadingNumber {
   identity: string
   /** Title after every confirmed prefix was removed. */
   title: string
+  gap?: import('./heading-structure').HeadingGap
   /** Unified engine label (`''` = heading is not numbered). */
   label: string
   labelGap: string
@@ -246,6 +247,8 @@ export interface HeadingNumberPlanOptions {
   /** Exact rows written in this live session, for recognition only, never edit authorization. */
   writtenAlphabeticRows?: ReadonlySet<string>
   historicalGaps?: ReadonlySet<string>
+  /** Exact source heading text → original title, verified in the current editor. */
+  writtenTitles?: ReadonlyMap<string, string>
   reconcileAll?: boolean
   /** A surviving heading still carries its old level's prefix until reflow. */
   changedLevelLines?: ReadonlySet<number>
@@ -367,7 +370,13 @@ export function planHeadingNumberPersistence(
   const ownership: Record<string, HeadingNumberOwnershipRecord> = {}
   const seenSourceByScope = new Map<string, Set<string>>()
   const claimed = new Set<string>()
-  const styleRows = prepared.map(item => item.heading)
+  const styleRows = prepared.filter(item => !byIdentity.get(item.identity)?.gap).map(item => item.heading)
+  const duplicateText = new Set<string>()
+  const seenText = new Set<string>()
+  for (const row of parsed.headings) {
+    if (seenText.has(row.text)) duplicateText.add(row.text)
+    seenText.add(row.text)
+  }
   const changedLevels = options.changedLevelLines
   const styleProfile: DocumentNumberStyleProfile = detectDocumentNumberStyle(
     changedLevels?.size ? styleRows.filter(row => !changedLevels.has(row.line)) : styleRows,
@@ -385,8 +394,8 @@ export function planHeadingNumberPersistence(
   }
 
   for (const [index, item] of prepared.entries()) {
-    const appendix = appendices.get(index)
     const result = byIdentity.get(item.identity)
+    const appendix = result?.gap ? undefined : appendices.get(index)
     const engineLabel = result?.label ?? ''
     // Same display contract as body/outline: the first visible level is `1.`.
     const label = engineLabel !== '' && item.heading.level === topVisibleLevel && /^[0-9]+$/.test(engineLabel)
@@ -426,7 +435,7 @@ export function planHeadingNumberPersistence(
       expectedLabel: label,
       expectedSourceLabel,
     })
-    if (detected) {
+    if (detected && !result?.gap) {
       let seen = seenSourceByScope.get(`${item.heading.level}|${scopeKey}`)
       if (!seen) {
         seen = new Set()
@@ -436,6 +445,8 @@ export function planHeadingNumberPersistence(
       else seen.add(canonicalNumberLabel(detected.numberText))
     }
     const decision = {
+      gap: result?.gap,
+      uniqueText: !duplicateText.has(parsed.headings[index].text),
       heading: item.heading,
       identity: item.identity,
       title: scan.title,
@@ -516,6 +527,8 @@ function formatExpectedInSourceStyle(
 }
 
 interface DecideInput {
+  gap?: PlannedHeadingNumber['gap']
+  uniqueText: boolean
   heading: NumberingHeading
   identity: string
   title: string
@@ -535,6 +548,7 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   const { heading, identity, label, writeLabel, labelGap, detected, previous, options } = input
   const invalidSource = input.validation.status === 'MISMATCH'
   const base = {
+    ...(input.gap && { gap: input.gap }),
     line: heading.line,
     level: heading.level,
     identity,
@@ -596,6 +610,19 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   // `unresolved`, so the diagnostics panel keeps reporting the real mismatch.
   if (options.mode === 'render' || options.policy === 'detect-only') {
     return keep(invalidSource ? 'unresolved' : resolvePassiveOwnership(detected, previous))
+  }
+
+  if (input.gap) {
+    // Being valid in the previous outline permits renumbering, not deletion.
+    // Only a verified write or an explicit ownership record permits removal.
+    const originalTitle = options.writtenTitles?.get(sourceText)
+    const proved = originalTitle != null && sourceText.endsWith(originalTitle)
+    if (options.mode === 'source' && input.uniqueText && !heading.isolatedLabel &&
+        (proved || (isManagedPrefix(detected, previous) && !input.extra.length && input.title.trim()))) {
+      return { ...base, ownership: 'none', action: 'remove',
+        after: proved ? heading.raw.slice(0, -sourceText.length) + originalTitle : withoutNumber }
+    }
+    return keep(resolvePassiveOwnership(detected, previous), 'preserve')
   }
 
   if (options.reconcileAll) {

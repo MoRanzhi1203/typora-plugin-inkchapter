@@ -158,6 +158,9 @@ export function checkNumberingConflicts(
       )
     }
 
+    // An orphan has no expected number. Independent double-prefix evidence
+    // above remains actionable, but it cannot skew the next sibling's sequence.
+    if (heading.gap) continue
     if (detected && writable) {
       const family = numberFormatFamily(detected.format)
       let level = families.get(heading.level)
@@ -282,6 +285,7 @@ export function checkNumberingConflicts(
         b.matches - a.matches || b.count - a.count)[0][0])
     }
     for (const heading of plan.headings) {
+      if (heading.gap) continue
       const dominantFormat = dominant.get(heading.level)
       if (!dominantFormat) continue
       const detected = heading.detected

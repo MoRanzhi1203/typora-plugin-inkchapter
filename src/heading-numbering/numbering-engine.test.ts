@@ -685,8 +685,11 @@ describe('S6 loose extension', () => {
     }
     const headings = [hd('A', 1, 0), hd('a', 6, 1)]
     const result = computeHeadingNumbering(headings, settings)
-    // loose H6 uses S6 (levels[6]), which is configured like levels[1] (arabic)
-    expect(result[1].label).not.toBe('')
+    expect(result[1].label).toBe('')
+    expect(result[1].gap?.reason).toBe('MISSING_PARENT')
+    const valid = computeHeadingNumbering(([1, 2, 3, 4, 5, 6] as const)
+      .map((level, i) => hd('Section ' + level, level, i)), settings)
+    expect(valid[5].label).not.toBe('')
   })
 
   it('strict mode completely ignores S6 even if configured', () => {
