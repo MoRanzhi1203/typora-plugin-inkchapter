@@ -348,7 +348,8 @@ export class SourceSession {
       write: markdown => {
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
         const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
-        const rollback = action === 'caption' || action === 'properties' ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
+        const rollback = action === 'caption' || action === 'properties' || action === 'numbering' || action === 'save'
+          ? captureReloadRollback(editor as unknown as TyporaUndoApi) : undefined
         const handoff = this.handoffRevision
         try {
           ;(File.reloadContent as unknown as (text: string, options: Record<string, unknown>) => void)(markdown, {})
@@ -357,13 +358,13 @@ export class SourceSession {
           this.stopFences?.()
           this.stopFences = mountPendingFencesSynchronously(editor as unknown as TyporaFenceApi)
         } catch (error) {
-          if (rollback) this.rollbackCaption(lease,markdown,handoff,rollback)
+          if (rollback) this.rollbackReload(lease,markdown,handoff,rollback)
           throw error
         }
       },
     })
   }
-  private rollbackCaption(lease: SourceLease, next: string, handoff: number, rollback: () => boolean) {
+  private rollbackReload(lease: SourceLease, next: string, handoff: number, rollback: () => boolean) {
     try {
       const live = this.lease()
       verifySourceLease(lease,live,next,false)
@@ -431,6 +432,7 @@ export class SourceSession {
     if (this.protection && !this.protection.beforeSave(lease)) return
     const commits: Array<(verified: string) => void> = []
     let next = markdown
+    let headingCurrent: (() => boolean) | undefined
     let headingApplied = false
     let objectApplied = false
     try {
@@ -447,6 +449,7 @@ export class SourceSession {
           if (result.status === 'APPLIED' && result.nextMarkdown != null) {
             if (result.commitOwnership) commits.push(result.commitOwnership)
             next = result.nextMarkdown
+            headingCurrent = result.current
             headingApplied = true
           }
         }
@@ -477,6 +480,10 @@ export class SourceSession {
       const applied = headingApplied || objectApplied
       // Re-check the binding immediately before the real write.
       if (this.binding().mismatch) return
+      // A caption plan incorporates the proposed headings. Reject both if
+      // their source or owner changed during planning.
+      if (headingApplied && (this.host.headings?.() !== numbering || headingCurrent?.() === false)) return
+      if (objectApplied && this.host.objects?.() !== objects) return
       if (applied) this.commit(next, 'save', lease)
       // reloadContent can advance the edit revision synchronously. Observe
       // the buffer it actually produced, and never transfer an old plan to

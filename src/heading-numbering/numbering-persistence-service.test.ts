@@ -40,7 +40,7 @@ interface Harness {
 
 function createHarness(
   initial: string,
-  options: { automaticWriteRevision?: () => number | null; documentStyle?: boolean; beforeOverrides?: () => void; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
+  options: { editorRevision?: () => number | null; automaticWriteRevision?: () => number | null; documentStyle?: boolean; beforeOverrides?: () => void; heading?: Partial<HeadingNumberingSettings>; failWrite?: boolean; onWritten?: () => void; history?: { index: number; commandStack: object[]; generation: number } } = {},
 ): Harness {
   const store: Record<string, unknown> = {
     numberingPersistence: createDefaultNumberingPersistenceConfig(),
@@ -64,6 +64,7 @@ function createHarness(
   const deps: NumberingPersistenceDeps = {
     settings,
     automaticWriteRevision: options.automaticWriteRevision,
+    editorRevision: options.editorRevision,
     getDocumentKey: () => documentKey,
     history: () => options.history,
     getMarkdown: () => markdown,
@@ -548,6 +549,71 @@ describe('R08 — number persistence runtime service', () => {
     h.service.dispose()
   })
 
+  it.each(['hide', 'module', 'edit-undo', 'composition', 'change-rule', 'switch', 'hide-show'])(
+    'rejects a stale manual refresh and combined save after %s', change => {
+      const heading = headingSettings({ headingNumberingVisible: true })
+      let revision: number | null = 0
+      let interrupt: (() => void) | undefined
+      const h = createHarness('# Book\n## Added', { heading, editorRevision: () => revision,
+        beforeOverrides: () => { const fn = interrupt; interrupt = undefined; fn?.() } })
+      h.service.bindEditor()
+      const plan = h.service.runSync('save', 'source', undefined, { write: false })
+      expect(plan.status).toBe('APPLIED')
+      interrupt = () => {
+        if (change === 'module') h.service.dispose()
+        if (change === 'edit-undo') revision = 2
+        if (change === 'composition') revision = null
+        if (change === 'change-rule') heading.levels[2]!.suffix = ')'
+        if (change === 'switch') h.setDocumentKey('peer.md')
+        if (change.startsWith('hide')) {
+          heading.headingNumberingVisible = false; h.service.refreshEditor()
+          if (change === 'hide-show') { heading.headingNumberingVisible = true; h.service.refreshEditor() }
+        }
+      }
+      expect(h.service.refreshNumbering().status).toBe('SKIPPED')
+      expect(plan.current?.()).toBe(false)
+      if (change === 'module') expect(h.service.runSync('save').status).toBe('SKIPPED')
+      expect(h.writes).toEqual([])
+      h.service.dispose()
+    })
+
+  it.each([true, false])('only reconciles an enabled module on reactivation, visible=%s', headingNumberingVisible => {
+    const h = createHarness('# Book\n## 8. A\n## B', { heading: { enabled: true, headingNumberingVisible } })
+    h.service.bindEditor(true)
+    vi.advanceTimersByTime(800)
+    expect(h.writes).toEqual(headingNumberingVisible ? ['# Book\n## 1. A\n## 2. B'] : [])
+    h.service.dispose()
+  })
+
+  it('separates pending maintenance and composition in two windows with the same document key', () => {
+    let composing = true
+    const a = createHarness('# One\n## A', { editorRevision: () => composing ? null : 1 })
+    const b = createHarness('# Two\n## B')
+    a.service.bindEditor(); b.service.bindEditor()
+    expect(a.service.refreshNumbering().status).toBe('SKIPPED')
+    expect(b.service.refreshNumbering().status).toBe('APPLIED')
+    composing = false
+    a.setMarkdown('# One\n## A\n## 输入完成'); a.fireEdit()
+    vi.advanceTimersByTime(800)
+    expect(a.writes).toEqual(['# One\n## 1. A\n## 2. 输入完成'])
+    expect(b.writes).toEqual(['# Two\n## 1. B'])
+    a.service.dispose(); b.service.dispose()
+  })
+
+  it('coalesces nested refresh and automatic attempts into one undo entry', () => {
+    let interrupt = false
+    const h = createHarness('# Book\n## First', { beforeOverrides: () => {
+      if (!interrupt) return
+      interrupt = false
+      expect(h.service.refreshNumbering().status).toBe('SKIPPED')
+      expect(h.service.runSync('save').status).toBe('SKIPPED')
+    } })
+    h.service.bindEditor()
+    interrupt = true
+    expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    expect(h.writes).toEqual(['# Book\n## 1. First'])
+  })
+
   it('invalidates the calculated write if maintenance closes while the task reads its rules', () => {
     const heading = { enabled:true }
     let disableDuringPlanning = false
@@ -954,7 +1020,7 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual(['# Book\n## 1. Edited\n## 2. Duplicate\n## 3. Stripped\n## 4. Wrong\n## 5. Survives'])
   })
 
-  it.each(['document', 'history', 'rules'])('does not reuse paused numbering proof across a change of %s', change => {
+  it.each(['document', 'history', 'rules'])('replans new rules but never transfers pending work across sessions (%s)', change => {
     const heading: Partial<HeadingNumberingSettings> = { enabled: true }
     const history = { generation: 0, index: -1, commandStack: [] }
     const h = createHarness('# Book\n## 1. Removed\n## 2. Survivor', { heading, history })
@@ -965,7 +1031,7 @@ describe('R08 — number persistence runtime service', () => {
     else if (change === 'history') history.generation++
     else heading.maxDepth = 5
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
-    expect(h.writes).toEqual([])
+    expect(h.writes).toEqual(change === 'rules' ? ['# Book\n## 1. Survivor'] : [])
   })
 
   it.each(PRESET_LIST.flatMap(({ key }) => (['h1', 'h2'] as const).map(start => ({ key, start }))))(

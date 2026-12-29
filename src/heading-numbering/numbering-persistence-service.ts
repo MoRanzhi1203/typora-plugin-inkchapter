@@ -66,6 +66,8 @@ export const NUMBERING_PERSISTENCE_SETTINGS_KEY = 'numberingPersistence'
 export interface NumberingPersistenceDeps {
   /** A handoff invalidates even timers which fire after control has returned. */
   automaticWriteRevision?: () => number | null
+  /** Null while the editor has an unfinished composition or lost its binding. */
+  editorRevision?: () => number | null
   settings: PluginSettings<InkChapterSettings>
   getDocumentKey: () => string | null
   getMarkdown: () => string | null
@@ -106,6 +108,7 @@ export interface NumberingSyncResult {
   conflicts: NumberingConflictReport | null
   /** Present when a combined save transaction plans without writing. */
   nextMarkdown?: string
+  current?: () => boolean
   commitOwnership?: (verifiedMarkdown: string) => void
 }
 
@@ -134,6 +137,10 @@ export class NumberingPersistenceService {
 
   private writing = false
   private live = false
+  private disposed = false
+  private planning = false
+  private resumeOnBind = false
+  private lastPolicy?: string
   private readonly view = new SourceHeadingView()
   private baseline?: {
     current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string
@@ -266,7 +273,9 @@ export class NumberingPersistenceService {
   }
 
   /** Bind only after both the source session and document scope are available. */
-  bindEditor(): void {
+  bindEditor(reactivated = false): void {
+    if (this.disposed) return
+    this.resumeOnBind = reactivated
     this.live = true
     this.refreshEditor()
   }
@@ -278,10 +287,12 @@ export class NumberingPersistenceService {
     const settings = this.deps.getHeadingSettings()
     const { canAutoMaintain, canShowNumbering } = headingNumberingState(settings)
     const rules = automaticHeadingRules(settings)
+    const policy = JSON.stringify([rules, settings.enabled, canShowNumbering])
+    if (policy !== this.lastPolicy) this.maintenanceEpoch++
+    this.lastPolicy = policy
     const previous = this.baseline
     const sourceView = typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')
     if (!canAutoMaintain && previous?.current()) {
-      if (previous.enabled) this.maintenanceEpoch++
       this.writtenRows = undefined
       this.pendingStructure = false
       previous.enabled = false
@@ -295,19 +306,17 @@ export class NumberingPersistenceService {
         // Opening or rebinding a draft establishes the comparison baseline only.
         // Even a fully unnumbered draft must stay clean until a structural edit or save.
         this.baseline = { current, plan, enabled: canAutoMaintain, rules }
+        const resume = this.resumeOnBind && canAutoMaintain
+        this.resumeOnBind = false
+        if (resume) {
+          this.baseline.resuming = true
+          this.scheduleAutoSync(true)
+        }
       }
     } else if (canAutoMaintain && (!previous.enabled || previous.rules !== rules)) {
-      this.maintenanceEpoch++
-      if (!previous.enabled && previous.rules === rules) {
-        // The pre-pause snapshot can still prove exact surviving rows. The
-        // resume pass checks it against the current source before any write.
-        previous.resuming = true
-      } else if (!previous.enabled || previous.resuming) {
-        const plan = this.planCurrent()
-        if (!plan || !current()) return
-        previous.plan = plan
-        previous.resuming = false
-      }
+      // Plan against the current rules. The old outline is only an identity
+      // witness for level changes, never a source of numbering preferences.
+      previous.resuming = true
       previous.enabled = true; previous.rules = rules
       this.scheduleAutoSync(true)
     }
@@ -431,6 +440,7 @@ export class NumberingPersistenceService {
   }
 
   dispose(): void {
+    this.disposed = true
     this.live = false
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.lastStructure = undefined
@@ -501,7 +511,7 @@ export class NumberingPersistenceService {
   }
 
   isEditorBound(): boolean { return this.live }
-  isCurrentEditor(): boolean { return !this.live || this.baseline?.current() === true }
+  isCurrentEditor(): boolean { return !this.disposed && (!this.live || this.baseline?.current() === true) }
 
   isSourceMode(): boolean {
     return this.getSettings().storageMode === 'source'
@@ -1104,7 +1114,23 @@ export class NumberingPersistenceService {
     policyOverride?: ExistingHeadingNumberPolicy,
     options?: { markdown?: string; write?: boolean; reviewed?: readonly HeadingNumberPatch[] },
   ): NumberingSyncResult {
+    if (this.disposed || this.planning) return this.skipped(reason, 'INACTIVE', '任务已失效或正在协调编号')
+    this.planning = true
+    try {
+      return this.synchronize(reason, modeOverride, policyOverride, options)
+    } finally {
+      this.planning = false
+    }
+  }
+
+  private synchronize(
+    reason: string,
+    modeOverride?: 'source',
+    policyOverride?: ExistingHeadingNumberPolicy,
+    options?: { markdown?: string; write?: boolean; reviewed?: readonly HeadingNumberPatch[] },
+  ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
+    const editorRevision = this.deps.editorRevision?.()
     const refresh = reason === 'refresh-headings'
     const active = this.captureSession()
     const inputSource = this.deps.getMarkdown()
@@ -1135,13 +1161,15 @@ export class NumberingPersistenceService {
       return this.skipped(reason, 'NUMBERING_DISABLED', '自动维护已暂停，源码编号保持不变')
     }
     const full = refresh || (automatic && this.baseline?.resuming === true)
+    const policy = JSON.stringify([original, settings])
     const automaticCurrent = () => {
-      if (!automatic && !refresh) return true
+      if (this.disposed || editorRevision === null || editorRevision !== this.deps.editorRevision?.()) return false
       const now = this.deps.getHeadingSettings()
-      return this.live && this.baseline?.current() && (refresh
-        ? headingNumberingState(now).canRefreshNumbering : headingNumberingState(now).canAutoMaintain) && maintenanceEpoch === this.maintenanceEpoch &&
+      if (policy !== JSON.stringify([now, this.getSettings()]) || maintenanceEpoch !== this.maintenanceEpoch) return false
+      if (!automatic && !refresh) return true
+      return this.live && this.baseline?.current() === true && (refresh
+        ? headingNumberingState(now).canRefreshNumbering : headingNumberingState(now).canAutoMaintain) &&
         writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
-        automaticHeadingRules(now) === automaticHeadingRules(original) &&
         (refresh || (!(this.baseline.resuming && this.editorHasFocus()) && this.permitsMaintenance(this.getSettings()))) &&
         (typeof document === 'undefined' || !document.body.classList.contains('typora-sourceview-on'))
     }
@@ -1231,6 +1259,7 @@ export class NumberingPersistenceService {
         stats: plan.stats,
         conflicts: null,
         nextMarkdown: plan.nextMarkdown,
+        current: () => active() && inputSource === this.deps.getMarkdown() && automaticCurrent(),
         commitOwnership,
       }
       return result
@@ -1288,7 +1317,7 @@ export class NumberingPersistenceService {
   private captureSession(): () => boolean {
     const bound = captureNumberingDocument(this.deps)
     const generation = this.deps.history?.()?.generation, epoch = this.sessionEpoch
-    return () => this.sessionEpoch === epoch && bound() && this.deps.history?.()?.generation === generation
+    return () => !this.disposed && this.sessionEpoch === epoch && bound() && this.deps.history?.()?.generation === generation
   }
 
   private writeMarkdown(markdown: string): boolean {
@@ -1476,6 +1505,7 @@ export class NumberingPersistenceService {
   }
 
   private resetDocumentState(): void {
+    this.resumeOnBind = false
     this.pendingStructure = false
     this.lastStructure = undefined
     this.writtenRows = undefined

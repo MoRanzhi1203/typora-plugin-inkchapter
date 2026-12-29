@@ -2641,6 +2641,7 @@ export default class extends Plugin<InkChapterSettings> {
       ? null : resolveActiveDocumentPath(this.app.workspace.activeFile)
     try {
       const persistence = new NumberingPersistenceService({
+        editorRevision: () => this.source.composing || this.source.disposed ? null : this.source.revision,
         automaticWriteRevision: () => this.source.automaticWriteRevision,
         settings: this.settings,
         history: () => {

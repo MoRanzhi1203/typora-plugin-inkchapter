@@ -93,6 +93,7 @@ export const activate: PackageFeature = (host, scope) => {
     session.commit(markdown, 'numbering', session.lease())
   }
   const persistence: NumberingPersistenceService = new NumberingPersistenceService({
+    editorRevision: () => !current() || session.composing ? null : session.revision,
     settings, getDocumentKey: key, automaticWriteRevision: () => session.automaticWriteRevision,
     getMarkdown: () => current() ? editor.getMarkdown() : null,
     getActiveFilePath: () => boundDocument() ? session.binding().editorPath : null,
@@ -124,7 +125,6 @@ export const activate: PackageFeature = (host, scope) => {
   })
   scope.own(() => persistence.dispose())
   persistence.start()
-  persistence.bindEditor()
   for (const action of headingActions(() => current() ? persistence : undefined)) scope.expose(action)
   for (const action of outlineActions(current,() => current() && bound === key() && root === document.getElementById('write')
     ? outline.currentFrame(bound,adapter.collectHeadingBindings()) : undefined)) scope.expose(action)

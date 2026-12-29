@@ -37,6 +37,7 @@ export const activate: PackageFeature = (host, scope) => {
   const guard = new DocumentEditGuard({ getDocumentKey: key })
   scope.own(() => { guard.dispose(); locks.clear() })
   let owner: HeadingOwner | undefined
+  let previouslyBound = false
   let objects: ObjectNumberPersistenceService | undefined
   const command = (id: string, title: string, callback: () => void) => scope.own(app.commands.register({
     id: 'ranzhi.inkchapter:inkchapter.document.' + id, title, scope: 'global', callback,
@@ -105,6 +106,8 @@ export const activate: PackageFeature = (host, scope) => {
     },
     bindHeadings(value) {
       if (scope.signal.aborted || owner) throw Error('重复或已失效的标题持久化服务。')
+      value.persistence.bindEditor(previouslyBound)
+      previouslyBound = true
       owner = value
       return () => { if (owner === value) owner = undefined }
     },

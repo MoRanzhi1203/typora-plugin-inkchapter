@@ -11,18 +11,21 @@ vi.mock('@typora-community-plugin/core', () => ({
 }))
 vi.mock('./style.scss', () => ({}))
 
-it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition', 'delegated'])('commits only the live combined save: %s', async scenario => {
+it.each(['stale-heading', 'replaced-heading', 'repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition', 'delegated'])('commits only the live combined save: %s', async scenario => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-save-'))
   host.filePath = path.join(dir, 'chapter.md')
   host.text = '# Title\r\n\r\n![test](a.png)\r\n\r\nFigure Test'
   host.writes = 0
   fs.writeFileSync(host.filePath, host.text)
   const commits: string[] = []
+  let allowed = true
   const service = (kind: string, before: string, after: string) => ({
     getSettings: () => ({ storageMode: 'source', syncTiming: 'save' }),
     runSync: (...args: unknown[]) => {
       const { markdown } = args.at(-1) as { markdown: string }
-      return markdown.includes(before) ? { status: 'APPLIED', nextMarkdown: markdown.replace(before, after),
+      if (kind === 'caption' && scenario === 'stale-heading') allowed = false
+      if (kind === 'caption' && scenario === 'replaced-heading') plugin.numberingPersistence = undefined
+      return markdown.includes(before) ? { status: 'APPLIED', current: () => allowed, nextMarkdown: markdown.replace(before, after),
         commitOwnership: (verified: string) => { if (verified === host.text) commits.push(kind) },
       } : { status: 'UNCHANGED', nextMarkdown: markdown }
     },
@@ -42,6 +45,14 @@ it.each(['repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'compositio
   disposers.push(() => root.remove())
   vi.useFakeTimers()
   try {
+    if (scenario === 'stale-heading' || scenario === 'replaced-heading') {
+      const original = host.text
+      plugin.source.handlePersistenceSave()
+      expect(host.writes).toBe(0)
+      expect(host.text).toBe(original)
+      expect(commits).toEqual([])
+      return
+    }
     if (scenario === 'delegated') {
       const original = host.text
       const release = plugin.source.holdEditor(vi.fn())
