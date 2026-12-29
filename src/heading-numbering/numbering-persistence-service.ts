@@ -373,17 +373,17 @@ export class NumberingPersistenceService {
         if (sameLevels && !seen.has(text)) historicalGaps.add(rows[i].text)
       }
     }
-    return { continuity, historicalGaps }
+    return { continuity, historicalGaps, changedLevelLines: previous && this.changedLevels(previous, rows) }
   }
 
-  private changedLevels(previous: HeadingNumberPersistencePlan, markdown: string) {
+  private changedLevels(previous: HeadingNumberPersistencePlan, rows: ReturnType<typeof parseMarkdownHeadings>['headings']) {
     const prior = new Map<string, number>()
     for (const row of previous.headings) {
       const text = row.before.replace(/^ {0,3}#{1,6}[ \t]+/, '')
       prior.set(text, prior.has(text) ? 0 : row.level)
     }
     const lines = new Set<number>()
-    for (const row of parseMarkdownHeadings(markdown).headings) {
+    for (const row of rows) {
       const level = prior.get(row.text)
       if (level && row.level !== level) lines.add(row.line)
     }
@@ -1188,7 +1188,7 @@ export class NumberingPersistenceService {
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
       writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: automatic ? undefined : getDocumentOwnership(this.getConfig(), documentKey),
-      ...(full && this.baseline ? { reconcileAll: true, changedLevelLines: this.changedLevels(this.baseline.plan, markdown) }
+      ...(full && this.baseline ? { reconcileAll: true, changedLevelLines: this.changedLevels(this.baseline.plan, parseMarkdownHeadings(markdown).headings) }
         : automatic ? this.continuity(markdown) : {}),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,

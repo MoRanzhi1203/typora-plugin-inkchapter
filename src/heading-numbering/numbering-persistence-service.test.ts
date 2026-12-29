@@ -952,13 +952,13 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual(['# Book\r\n## 1. E\r\n## 2. B\r\n### 2.1 C\r\n### 2.2 New\r\n## 3. A' + tail])
   })
 
-  it('uses the destination grammar when a paused section becomes a chapter and back', () => {
+  it.each([false, true])('uses the destination grammar for live and resumed level changes (paused=%s)', paused => {
     const initial = '# Book\n\n## 1. Alpha\n\n### 1.1 Bravo\n\n### 1.2 Charlie\n'
     const heading = { enabled: true }
     const h = createHarness(initial, { heading, documentStyle: true })
     h.service.bindEditor()
     const resume = (source: string) => {
-      heading.enabled = false; h.service.refreshEditor()
+      if (paused) { heading.enabled = false; h.service.refreshEditor() }
       h.setMarkdown(source); h.fireEdit(); vi.advanceTimersByTime(600)
       heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
     }
