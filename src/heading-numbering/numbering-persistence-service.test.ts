@@ -692,6 +692,134 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toHaveLength(3)
   })
 
+  it.each([true, false])('reconciles a paragraph promoted while paused with visibility %s', visible => {
+    const initial = '# Book\n\n[toc]\n\n## 1. a\n\nb\n\n### 1.1 c\n\nd\n'
+    const paused = initial.replace('\nb\n', '\n### b\n')
+    const expected = paused.replace('### b', '### 1.1 b').replace('### 1.1 c', '### 1.2 c')
+    const heading = { enabled: true, headingNumberingVisible: visible }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([expected])
+    h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe(expected)
+    expect(h.writes).toHaveLength(1)
+  })
+
+  it('blocks a skipped level and its descendants while numbering legal siblings on resume', () => {
+    const initial = '# Book\n\n## 1. a\n\nb\n\n### 1.1 c\n'
+    const paused = initial.replace('\nb\n', '\n#### b\n\n##### blocked child\n') + '\n### legal sibling\n'
+    const expected = paused.replace('### legal sibling', '### 1.2 legal sibling')
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([expected])
+    const corrected = expected.replace('#### b', '### b')
+    h.setMarkdown(corrected); h.fireEdit(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([expected, corrected
+      .replace('### b', '### 1.1 b')
+      .replace('### 1.1 c', '### 1.2 c')
+      .replace('### 1.2 legal sibling', '### 1.3 legal sibling')])
+  })
+
+  it('clears a session-written heading prefix after conversion without changing body numbers', () => {
+    const initial = '# Book\r\n\r\n## 1. a\r\n\r\n3.14 is pi\r\n\r\n2.0 version update\r\n\r\n~~~md\r\n### 9.9 example\r\n~~~\r\n'
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    h.setMarkdown(initial.replace('3.14 is pi', '### c\r\n\r\n3.14 is pi')); h.fireEdit(); vi.advanceTimersByTime(600)
+    const numbered = initial.replace('3.14 is pi', '### 1.1 c\r\n\r\n3.14 is pi')
+    expect(h.writes).toEqual([numbered])
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = numbered.replace('### 1.1 c', '1.1 c')
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe(paused)
+    expect(h.writes).toHaveLength(1)
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([numbered, paused.replace('1.1 c', 'c')])
+  })
+
+  it('keeps body numbers after the originating write is replaced in native history', () => {
+    const initial = '# Book\n\n## 1. a\n\nc\n\n1.1 GB data\n'
+    const heading = { enabled: true }
+    const history = { generation: 1, index: -1, commandStack: [] as object[] }
+    const h = createHarness(initial, { heading, history })
+    const edit = (text: string) => { h.setMarkdown(text); h.fireEdit(); vi.advanceTimersByTime(600) }
+    h.service.bindEditor()
+    edit(initial.replace('\nc\n', '\n### c\n'))
+    const numbered = initial.replace('\nc\n', '\n### 1.1 c\n')
+    expect(h.writes).toEqual([numbered])
+    expect(history.index).toBe(0)
+    heading.enabled = false; h.service.refreshEditor()
+    history.index = -1
+    h.setMarkdown(initial)
+    history.commandStack[++history.index] = {}
+    const replacement = initial.replace('\nc\n', '\n1.1 c\n')
+    edit(replacement)
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([numbered])
+    expect(h.markdown()).toBe(replacement)
+  })
+
+  it('keeps verified heading prefix evidence across sequential numbering writes', () => {
+    const initial = '# Book\n\n## 1. a\n\nc\n\n## 2. b\n\nd\n\n1.1 GB data\n'
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading })
+    const edit = (text: string) => { h.setMarkdown(text); h.fireEdit(); vi.advanceTimersByTime(600) }
+    h.service.bindEditor()
+    edit(initial.replace('\nc\n', '\n### c\n'))
+    const first = initial.replace('\nc\n', '\n### 1.1 c\n')
+    expect(h.writes).toEqual([first])
+    edit(first.replace('\nd\n', '\n### d\n'))
+    const second = first.replace('\nd\n', '\n### 2.1 d\n')
+    expect(h.writes).toEqual([first, second])
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = second.replace('### 1.1 c', '1.1 c')
+    edit(paused); h.fireSave()
+    expect(h.writes).toEqual([first, second])
+    expect(h.markdown()).toBe(paused)
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    const expected = second.replace('### 1.1 c', 'c')
+    expect(h.writes).toEqual([first, second, expected])
+    expect(h.markdown()).toBe(expected)
+  })
+
+  it.each(['# Example', '> Example', '- Example'])('keeps the prefix if cleanup would create a block from %s', title => {
+    const initial = '# Book\n\n## 1. a\n\nBody\n'
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    h.setMarkdown(initial.replace('Body', '### ' + title)); h.fireEdit(); vi.advanceTimersByTime(600)
+    const numbered = initial.replace('Body', '### 1.1 ' + title)
+    expect(h.writes).toEqual([numbered])
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = numbered.replace('### 1.1 ', '1.1 ')
+    h.setMarkdown(paused); h.fireEdit(); vi.advanceTimersByTime(600)
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe(paused)
+    expect(h.writes).toEqual([numbered])
+  })
+
+  it('preserves a matching body prefix without current-session write evidence', () => {
+    const initial = '# Book\n\n## 1. a\n\n### 1.1 c\n\n1.2 GB data\n'
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = initial.replace('### 1.1 c', '1.1 c')
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    expect(h.markdown()).toBe(paused)
+    expect(h.writes).toEqual([])
+  })
+
   it('does not repair historical gaps or mistakes on edit or save, even after re-enabling', () => {
     const previous = '# Title\n## 1. First\n## Missing\n## 9. Wrong'
     const heading = { enabled: true }
@@ -725,6 +853,36 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual([
       join('# Book', '', '## 1. Chapter', '', '### 1.1 Section', '#### 1.1.1 Detail', '##### 1.1.1.1 Example', '###### 1.1.1.1.1 Note') + tail,
     ])
+  })
+
+  it.each([true, false])('reconciles a paused move, deletion, insertion and level changes in a single write (visible=%s)', visible => {
+    const heading = { enabled: true, headingNumberingVisible: visible }
+    const tail = '\r\n\r\n3.14 data\r\n\r\n~~~md\r\n## 7. example\r\n~~~\r\n'
+    const h = createHarness('# Book\r\n## 1. A\r\n### 1.1 B\r\n## 2. C\r\n## 3. D\r\n## 4. E' + tail, { heading })
+    h.service.bindEditor()
+    heading.enabled = false; h.service.refreshEditor()
+    const paused = '# Book\r\n## 4. E\r\n## 1.1 B\r\n### 2. C\r\n### New\r\n## 1. A' + tail
+    h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
+    expect(h.writes).toEqual([])
+    heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
+    expect(h.writes).toEqual(['# Book\r\n## 1. E\r\n## 2. B\r\n### 2.1 C\r\n### 2.2 New\r\n## 3. A' + tail])
+  })
+
+  it('uses the destination grammar when a paused section becomes a chapter and back', () => {
+    const initial = '# Book\n\n## 1. Alpha\n\n### 1.1 Bravo\n\n### 1.2 Charlie\n'
+    const heading = { enabled: true }
+    const h = createHarness(initial, { heading, documentStyle: true })
+    h.service.bindEditor()
+    const resume = (source: string) => {
+      heading.enabled = false; h.service.refreshEditor()
+      h.setMarkdown(source); h.fireEdit(); vi.advanceTimersByTime(600)
+      heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
+    }
+    resume(initial.replace('### 1.1 Bravo', '## 1.1 Bravo'))
+    const promoted = initial.replace('### 1.1 Bravo', '## 2. Bravo').replace('1.2 Charlie', '2.1 Charlie')
+    expect(h.writes).toEqual([promoted])
+    resume(promoted.replace('## 2. Bravo', '### 2. Bravo'))
+    expect(h.writes).toEqual([promoted, initial])
   })
 
   it('fills an incomplete deeper level on resume without a structural edit', () => {

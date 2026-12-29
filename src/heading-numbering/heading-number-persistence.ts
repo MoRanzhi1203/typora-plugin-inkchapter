@@ -246,6 +246,9 @@ export interface HeadingNumberPlanOptions {
   /** Exact rows written in this live session, for recognition only, never edit authorization. */
   writtenAlphabeticRows?: ReadonlySet<string>
   historicalGaps?: ReadonlySet<string>
+  historicalGapLines?: ReadonlySet<number>
+  /** A surviving heading still carries its old level's prefix until reflow. */
+  changedLevelLines?: ReadonlySet<number>
   /** Compute the complete outline but write only explicitly reviewed source lines. */
   reviewedLines?: ReadonlySet<number>
   /**
@@ -364,8 +367,10 @@ export function planHeadingNumberPersistence(
   const ownership: Record<string, HeadingNumberOwnershipRecord> = {}
   const seenSourceByScope = new Map<string, Set<string>>()
   const claimed = new Set<string>()
+  const styleRows = prepared.map(item => item.heading)
+  const changedLevels = options.changedLevelLines
   const styleProfile: DocumentNumberStyleProfile = detectDocumentNumberStyle(
-    prepared.map(item => ({ level: item.heading.level, text: item.heading.text })),
+    changedLevels?.size ? styleRows.filter(row => !changedLevels.has(row.line)) : styleRows,
   )
   const now = options.now ?? Date.now()
   const stats: HeadingNumberPlanStats = {
@@ -405,7 +410,7 @@ export function planHeadingNumberPersistence(
     // R221–R229 — infer the source grammar for THIS level so a chapter/section
     // source is validated against its own format, not the plugin-style label.
     const templateForLevel = styleProfile.byLevel[item.heading.level]
-      ?? (detected != null ? buildNumberStyleTemplate(detected) : null)
+      ?? (detected && !changedLevels?.has(item.heading.line) ? buildNumberStyleTemplate(detected) : null)
     const expectedSourceLabel = appendix ?? formatExpectedInSourceStyle(documentStyleInput(label, result?.counters), templateForLevel)
     // Export copies write the number in the DOCUMENT grammar the user sees
     // (`第一章`), never the plugin-style engine label (`1.`). Validation below
@@ -596,7 +601,8 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
   if (options.continuity) {
     // Ambiguity and historical errors require a reviewed repair, even when an
     // old ownership record claims the line or a setting used to allow replace.
-    if (label === '' || input.extra.length || !heading.text.trim() || options.historicalGaps?.has(sourceText)) {
+    if (label === '' || input.extra.length || !heading.text.trim() ||
+      options.historicalGaps?.has(sourceText) || options.historicalGapLines?.has(heading.line)) {
       return keep('none', 'preserve')
     }
     if (detected && (!continued || input.validation.status === 'VALID')) {

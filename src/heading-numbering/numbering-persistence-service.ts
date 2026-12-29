@@ -6,7 +6,7 @@
  * record ownership, and expose the six commands.
  *
  * Safety:
- *   - only headings lines are rewritten; body text is preserved byte-for-byte;
+ *   - only headings and verified prefixes on demoted headings may change;
  *   - the write goes through Typora's reload with undo preserved (one undo entry);
  *   - a document switch resets every guard;
  *   - feature-off never deletes persisted numbers.
@@ -15,6 +15,7 @@
 import { onlyTableStyleChanged } from './document-properties'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
+import { fromMarkdown } from 'mdast-util-from-markdown'
 import { captureNumberingDocument } from '../infrastructure/document-binding'
 import { editSourceLines } from '../infrastructure/source-patches'
 import type { PluginSettings } from '@typora-community-plugin/core'
@@ -53,6 +54,11 @@ import {
 } from './numbering-persistence-settings'
 
 const sourceDigest = (text: string) => createHash('sha256').update(text, 'utf16le').digest('hex')
+
+function isStandaloneParagraph(source: string): boolean {
+  const { children } = fromMarkdown(source)
+  return children.length === 1 && children[0].type === 'paragraph'
+}
 
 export const NUMBERING_PERSISTENCE_SETTINGS_KEY = 'numberingPersistence'
 
@@ -148,6 +154,79 @@ export class NumberingPersistenceService {
   private lastStructure?: string
   private maintenanceEpoch = 0
   private writtenRows?: { current: () => boolean; rows: Set<string> }
+  private writtenPrefixes?: { current: () => boolean; markdown: string; titles: ReadonlyMap<number, string> }
+
+  private rememberWrittenPrefixes(plan: HeadingNumberPersistencePlan, before: string, markdown: string) {
+    const written = new Map(plan.headings.filter(row => row.before !== row.after &&
+      (row.action === 'write' || row.action === 'update')).map(row => [row.line, row]))
+    if (before === markdown) return
+    const previous = this.writtenPrefixes
+    const continuity = previous?.current() && this.markerContinuity(previous.markdown, before)
+    const titles = new Map<number, string>()
+    for (const heading of parseMarkdownHeadings(markdown).headings) {
+      const row = written.get(heading.line)
+      const index = heading.line - 1
+      const priorTitle = previous?.titles.get(index)
+      if (!row && priorTitle && continuity && continuity.before[index] === heading.raw &&
+        continuity.after[index] === heading.raw && continuity.headingsAfter.has(index)) {
+        titles.set(index, priorTitle)
+      }
+      if (!row || heading.raw !== row.after || !row.title.trim()) continue
+      const label = plan.ownership[row.identity]?.numberText
+      if (label && heading.text.startsWith(label) && heading.text.endsWith(row.title) &&
+        heading.text.length >= label.length + row.title.length &&
+        /^[\t \u00a0\u3000]*$/.test(heading.text.slice(label.length, -row.title.length))) {
+        titles.set(heading.line - 1, row.title)
+      }
+    }
+    const history = this.deps.history?.()
+    const index = history?.index ?? -1
+    const command = history?.commandStack[index]
+    const current = this.captureSession()
+    this.writtenPrefixes = titles.size ? { markdown, titles, current: () => {
+      if (!current()) return false
+      if (index < 0) return true
+      const live = this.deps.history?.()
+      return command != null && !!live && live.index >= index && live.commandStack[index] === command
+    } } : undefined
+  }
+
+  private markerContinuity(previous: string, markdown: string) {
+    const eol = /\r\n|\r|\n/
+    const before = previous.split(eol), after = markdown.split(eol)
+    if (before.length !== after.length) return undefined
+    const headingsBefore = new Map(parseMarkdownHeadings(previous).headings.map(h => [h.line - 1, h.text]))
+    const headingsAfter = new Map(parseMarkdownHeadings(markdown).headings.map(h => [h.line - 1, h.text]))
+    // Only marker changes on the same source lines establish correspondence.
+    // In particular, moving text, editing a number, or changing a fence
+    // invalidates the proof. Never search the body for a matching number.
+    for (const [i, text] of after.entries()) {
+      if (text === before[i]) continue
+      const oldTitle = headingsBefore.get(i), newTitle = headingsAfter.get(i)
+      if ((oldTitle ?? before[i]) !== (newTitle ?? text)) return undefined
+    }
+    return { before, after, headingsBefore, headingsAfter }
+  }
+
+  private demotedPrefixes(markdown: string) {
+    const proof = this.writtenPrefixes
+    const replacements = new Map<number, string>()
+    if (!proof?.current() || proof.markdown === markdown) return replacements
+    const continuity = this.markerContinuity(proof.markdown, markdown)
+    if (!continuity) return replacements
+    const { before, after, headingsBefore, headingsAfter } = continuity
+    for (const [i, text] of after.entries()) {
+      if (text === before[i]) continue
+      const oldTitle = headingsBefore.get(i), newTitle = headingsAfter.get(i)
+      const title = proof.titles.get(i)
+      if (title && oldTitle === text && newTitle == null &&
+        !after[i - 1]?.trim() && !after[i + 1]?.trim() &&
+        isStandaloneParagraph(text) && isStandaloneParagraph(title)) {
+        replacements.set(i, title)
+      }
+    }
+    return replacements
+  }
 
   private get writtenAlphabeticRows() {
     return this.writtenRows?.current() ? this.writtenRows.rows : undefined
@@ -301,21 +380,28 @@ export class NumberingPersistenceService {
       return index
     }
     const prior = uniqueByText(previous.headings), current = uniqueByText(live)
+    const priorByIdentity = new Map(previous.headings.map(row => [row.identity, row]))
     const deepestNumberedLevel = [...previous.headings, ...live].reduce((max, row) => row.detected ? Math.max(max, row.level) : max, 0)
-    const continuity = new Set<string>(), historicalGaps = new Set<string>()
+    const continuity = new Set<string>(), historicalGapLines = new Set<number>()
+    const changedLevelLines = new Set<number>()
     for (const row of live) {
       const text = headingText(row.before)
       const before = prior.get(text)
-      const unchanged = before?.before === row.before && current.get(text) === row
-      if (unchanged && before.detected && before.validation.status === 'VALID') continuity.add(text)
-      // Complete deeper levels that have never had numbering in either
-      // snapshot. Keep existing gaps within numbered levels and preserve edits
-      // made while paused, including a prefix removed by the user.
-      if (!row.detected && deepestNumberedLevel && !(unchanged && !before.detected && row.level > deepestNumberedLevel)) {
-        historicalGaps.add(text)
+      // A level change alters the ATX marker. Match the complete numbered
+      // text on both sides, and never choose between duplicate candidates.
+      if (before?.detected && before.validation.status === 'VALID' && current.get(text) === row) {
+        continuity.add(text)
+        if (before.level !== row.level) changedLevelLines.add(row.line)
+      }
+      const historical = priorByIdentity.get(row.identity)
+      // Only a matching pre-pause heading can be an existing gap or have
+      // lost its prefix. New headings use the complete current numbering plan.
+      if (!row.detected && deepestNumberedLevel && historical &&
+        (historical.detected || row.level <= deepestNumberedLevel)) {
+        historicalGapLines.add(row.line)
       }
     }
-    return { continuity, historicalGaps }
+    return { continuity, historicalGapLines, changedLevelLines }
   }
 
   private remember(markdown: string) {
@@ -372,6 +458,7 @@ export class NumberingPersistenceService {
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.lastStructure = undefined
     this.writtenRows = undefined
+    this.writtenPrefixes = undefined
     this.baseline = this.undoTarget = undefined
     this.view.clear()
     this.sessionEpoch++
@@ -1076,7 +1163,7 @@ export class NumberingPersistenceService {
     if (automatic && (!active() || this.isUndone(markdown))) return this.skipped(reason, 'STALE_OR_UNDONE', '文档已变化或已撤销')
     if (!automaticCurrent()) return this.skipped(reason, 'STALE_POLICY', '自动维护状态已变化')
     const reviewed = options?.reviewed
-    const plan = planHeadingNumberPersistence(markdown, headingSettings, {
+    const headingPlan = planHeadingNumberPersistence(markdown, headingSettings, {
       mode: 'source',
       reviewedLines: reviewed && new Set(reviewed.map(p => p.line)),
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
@@ -1092,14 +1179,29 @@ export class NumberingPersistenceService {
       // fill still follows the document grammar even though it uses 'preserve'.
       adaptiveDocumentStyle: policyOverride !== 'adopt' && this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
+    const demoted = automatic && markdown === inputSource ? this.demotedPrefixes(markdown) : undefined
+    const sourceLines = demoted?.size ? markdown.split(/\r\n|\r|\n/) : []
+    const plan = demoted?.size ? {
+      ...headingPlan,
+      nextMarkdown: editSourceLines(headingPlan.nextMarkdown, demoted),
+      patches: [...headingPlan.patches, ...Array.from(demoted, ([line, after]) => ({
+        line: line + 1, before: sourceLines[line], after,
+      }))],
+      changed: true,
+      stats: { ...headingPlan.stats, removed: headingPlan.stats.removed + demoted.size,
+        changedLines: headingPlan.stats.changedLines + demoted.size },
+    } : headingPlan
     if (reviewed && (!reviewed.length || reviewed.length !== plan.patches.length || reviewed.some((p, i) => {
       const live = plan.patches[i]
       return live.line !== p.line || live.before !== p.before || live.after !== p.after
     }))) return this.failed(reason, 'STALE_REVIEW', '修复内容已变化，请重新预览。')
     const current = this.captureSession()
     const commitOwnership = (verifiedMarkdown: string) => {
-      if (!automatic && current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
-        this.persistOwnership(documentKey, plan)
+      if (current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
+        if (!automatic) this.persistOwnership(documentKey, plan)
+        if (this.live && inputSource != null && verifiedMarkdown === plan.nextMarkdown) {
+          this.rememberWrittenPrefixes(headingPlan, inputSource, verifiedMarkdown)
+        }
       }
     }
 
@@ -1385,6 +1487,7 @@ export class NumberingPersistenceService {
     this.pendingStructure = false
     this.lastStructure = undefined
     this.writtenRows = undefined
+    this.writtenPrefixes = undefined
     this.baseline = this.undoTarget = undefined
     if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
     this.caretFrame = undefined
