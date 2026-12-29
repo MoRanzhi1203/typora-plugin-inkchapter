@@ -3,6 +3,7 @@ import { renderCheckSettings } from '../settings/check-settings'
 import type { InkChapterUiSettings } from '../settings/settings-model'
 import { editor } from 'typora'
 import { documentBinding, documentKeyReader } from './document-context'
+import type { SourceSession } from './source-session'
 import type { PackageFeature } from './package-host'
 import type { DocumentCheck, RepairActions } from './check-service'
 import type { ObjectNumberPersistenceFacts } from '../heading-numbering/object-number-persistence'
@@ -98,7 +99,13 @@ export const activate: PackageFeature = ({ app, settings, home }, scope) => {
   let timer: ReturnType<typeof setTimeout> | undefined
   let repair: RepairActions | undefined, valid = false
   const snapshot = () => valid && checksForDocument().enabled && active() && current === key() ? checks.getSnapshot() : null
-  const view = new CheckView(snapshot, () => repair, () => recheck(), identities)
+  const writeControl = () => scope.get<{ session: SourceSession }>('document.source')?.session.writeControl
+  const view = new CheckView(snapshot, () => repair, () => recheck(), identities, {
+    state: writeControl,
+    toggle: () => writeControl()?.toggle(),
+    shortcut: () => app.commands.commandMap['ranzhi.inkchapter:inkchapter.document.toggle-write']?.hotkey ?? '',
+    subscribe: listener => writeControl()?.subscribe(listener) ?? (() => {}),
+  })
   const render = () => view.render(snapshot())
   function cancelPending() {
     if (timer !== undefined) clearTimeout(timer)

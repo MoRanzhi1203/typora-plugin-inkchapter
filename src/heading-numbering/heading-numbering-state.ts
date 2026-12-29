@@ -10,7 +10,7 @@ export function headingNumberingState(settings: Preferences, diagnosticsEnabled 
   return {
     moduleEnabled, displayEnabled, autoMaintainEnabled,
     canShowNumbering,
-    canAutoMaintain: canShowNumbering && autoMaintainEnabled,
+    canAutoMaintain: moduleEnabled && autoMaintainEnabled,
     canRefreshNumbering: canShowNumbering,
     canRunNumberingDiagnostics: canShowNumbering && diagnosticsEnabled,
   }

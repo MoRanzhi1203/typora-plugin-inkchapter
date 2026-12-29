@@ -496,6 +496,28 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.markdown()).toContain('Second')
   })
 
+  it('reconciles the live buffer on authorization and cancels a revoked task', () => {
+    const draft = ['# Title', '', '## First', '', '~~~md', '## Example', '~~~', ''].join(String.fromCharCode(13, 10))
+    let grant: number | null = null
+    const h = createHarness(draft, { automaticWriteRevision: () => grant })
+    h.service.start()
+    h.service.bindEditor()
+    h.fireSave()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    grant = 1
+    h.service.reconcileOnAuthorization()
+    grant = null
+    h.service.reconcileOnAuthorization()
+    vi.advanceTimersByTime(1200)
+    expect(h.writes).toEqual([])
+    h.setMarkdown(draft.replace('## First', '## Current'))
+    grant = 3
+    h.service.reconcileOnAuthorization()
+    vi.advanceTimersByTime(1)
+    expect(h.writes).toEqual([draft.replace('## First', '## 1. Current')])
+  })
+
   it.each(['save', 'edit'] as const)('keeps an unnumbered draft clean on open, remount and switch (%s)', syncTiming => {
     const draft = '# Title\r\n\r\n## First\r\n\r\n~~~md\r\n## Example\r\n~~~\r\n'
     const h = createHarness(draft)
@@ -545,13 +567,13 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.service.planCurrent()?.headings[1].detected?.raw).toBe('1. ')
     const next = original + '\r\n\r\n## Added'
     h.setMarkdown(next); h.fireEdit(); vi.advanceTimersByTime(1200)
-    expect(h.markdown()).toBe(to.enabled && to.headingNumberingVisible ? next.replace('## Added','## 2. Added') : next)
-    expect(h.writes).toHaveLength(to.enabled && to.headingNumberingVisible ? 1 : 0)
+    expect(h.markdown()).toBe(to.enabled ? next.replace('## Added','## 2. Added') : next)
+    expect(h.writes).toHaveLength(to.enabled ? 1 : 0)
     h.service.dispose()
   })
 
   it.each(['hide', 'module', 'edit-undo', 'composition', 'change-rule', 'switch', 'hide-show'])(
-    'rejects a stale manual refresh and combined save after %s', change => {
+    'validates manual refresh and combined save independently after %s', change => {
       const heading = headingSettings({ headingNumberingVisible: true })
       let revision: number | null = 0
       let interrupt: (() => void) | undefined
@@ -572,7 +594,7 @@ describe('R08 — number persistence runtime service', () => {
         }
       }
       expect(h.service.refreshNumbering().status).toBe('SKIPPED')
-      expect(plan.current?.()).toBe(false)
+      expect(plan.current?.()).toBe(change.startsWith('hide'))
       if (change === 'module') expect(h.service.runSync('save').status).toBe('SKIPPED')
       expect(h.writes).toEqual([])
       h.service.dispose()
@@ -582,7 +604,7 @@ describe('R08 — number persistence runtime service', () => {
     const h = createHarness('# Book\n## 8. A\n## B', { heading: { enabled: true, headingNumberingVisible } })
     h.service.bindEditor(true)
     vi.advanceTimersByTime(800)
-    expect(h.writes).toEqual(headingNumberingVisible ? ['# Book\n## 1. A\n## 2. B'] : [])
+    expect(h.writes).toEqual(['# Book\n## 1. A\n## 2. B'])
     h.service.dispose()
   })
 
@@ -658,7 +680,7 @@ describe('R08 — number persistence runtime service', () => {
       expect(h.service.planCurrent()?.headings.map(row => row.detected)).toEqual([null, null, null])
       expect(h.writes).toEqual([])
       h.fireSave()
-      expect(h.writes).toEqual(enabled && headingNumberingVisible ? ['# Book\n## 1. First\n### 1.1 Nested'] : [])
+      expect(h.writes).toEqual(enabled ? ['# Book\n## 1. First\n### 1.1 Nested'] : [])
     }
   })
 
@@ -770,12 +792,6 @@ describe('R08 — number persistence runtime service', () => {
     h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.writes).toEqual([])
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
-    if (!visible) {
-      vi.advanceTimersByTime(600); h.fireSave()
-      expect(h.writes).toEqual([])
-      expect(heading.enabled).toBe(true)
-      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
-    }
     expect(h.writes).toEqual([expected])
     h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.markdown()).toBe(expected)
@@ -835,19 +851,13 @@ describe('R08 — number persistence runtime service', () => {
           heading.headingNumberingVisible = !mode.startsWith('hidden')
           h.service.refreshEditor()
           h.setMarkdown(converted); h.fireEdit(); vi.advanceTimersByTime(650); h.fireSave()
-          if (mode !== 'auto') {
-            expect(h.markdown(), context).toBe(converted)
-            if (!heading.headingNumberingVisible) expect(h.service.refreshNumbering().status).toBe('SKIPPED')
-          }
-          if (mode === 'hidden') {
-            heading.headingNumberingVisible = true
-            h.service.refreshEditor(); vi.advanceTimersByTime(650)
-          }
+          if (mode.includes('paused')) expect(h.markdown(), context).toBe(converted)
+          if (!heading.headingNumberingVisible) expect(h.service.refreshNumbering().status).toBe('SKIPPED')
           if (mode === 'auto' || mode === 'hidden') {
             const digits = Array<string>(Math.max(0, to - root)).fill('1')
             const ordinal = [...digits, to <= depth ? '2' : '1'].join('.') + (to === root ? '.' : '')
             const prefix = gap || to < root ? (origin === 'unknown' ? '97. ' : '')
-              : origin === 'unknown' && mode === 'auto' ? '97. ' : ordinal + ' '
+              : origin === 'unknown' ? '97. ' : ordinal + ' '
             expect(h.markdown().split('\n').find(s => s.endsWith('Target')), context).toBe(marker(to) + prefix + 'Target')
           }
           expect(h.markdown().endsWith(protectedTail), context).toBe(true)
@@ -1071,12 +1081,6 @@ describe('R08 — number persistence runtime service', () => {
       heading.enabled = enabled; h.service.refreshEditor(); vi.advanceTimersByTime(100)
     }
     expect(h.writes).toEqual([])
-    if (!visible) {
-      vi.advanceTimersByTime(600); h.fireSave()
-      expect(h.writes).toEqual([])
-      expect(heading.enabled).toBe(true)
-      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
-    }
     vi.advanceTimersByTime(600); h.fireSave()
     expect(h.writes).toEqual([
       join('# Book', '', '## 1. Chapter', '', '### 1.1 Section', '#### 1.1.1 Detail', '##### 1.1.1.1 Example', '###### 1.1.1.1.1 Note') + tail,
@@ -1093,12 +1097,6 @@ describe('R08 — number persistence runtime service', () => {
     h.setMarkdown(paused); h.fireEdit(); h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.writes).toEqual([])
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
-    if (!visible) {
-      vi.advanceTimersByTime(600); h.fireSave()
-      expect(h.writes).toEqual([])
-      expect(heading.enabled).toBe(true)
-      heading.headingNumberingVisible = true; h.service.refreshEditor(); vi.advanceTimersByTime(600)
-    }
     expect(h.writes).toEqual(['# Book\r\n## 1. E\r\n## 2. B\r\n### 2.1 C\r\n### 2.2 New\r\n## 3. A' + tail])
   })
 
@@ -1300,7 +1298,7 @@ describe('R08 — number persistence runtime service', () => {
     h.service.refreshEditor()
     const orphan = h.markdown().replace('### 1.1 B\n', '')
     h.setMarkdown(orphan); h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
-    if (mode !== 'auto') expect(h.markdown()).toBe(orphan)
+    if (mode === 'manual' || mode === 'resume') expect(h.markdown()).toBe(orphan)
     if (mode === 'manual') h.service.refreshNumbering()
     else {
       heading.enabled = heading.headingNumberingVisible = true

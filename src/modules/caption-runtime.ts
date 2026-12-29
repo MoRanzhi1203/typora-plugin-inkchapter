@@ -144,9 +144,11 @@ function captionRuntime(host: PackageHost, source: ReturnType<typeof requireSour
       const items = headings.collectHeadingBindings(), { config, overrides, counterPolicy } = headingScope(settings, id, app.workspace.activeFile)
       return sourceOverrides(items, resolveOverrides(items, overrides, config), counterPolicy)
     },
-    reloadContentPreservingUndo: next => {
+    reloadContentPreservingUndo: (next, removeOwned, permit) => {
       if (!current()) throw Error('SOURCE_UNBOUND')
-      session.commit(next, 'numbering', session.lease())
+      const lease = session.lease()
+      if (permit) session.commitAutomatic(next, 'numbering', lease, permit)
+      else session.commit(next, removeOwned ? 'remove-owned-tag' : 'numbering', lease)
     },
     onEditorEdit: listener => app.features.markdownEditor.on('edit', listener),
     onDocumentSwitch: listener => {

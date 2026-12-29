@@ -86,8 +86,8 @@ export interface NumberingPersistenceDeps {
    * (`第一章`), never the plugin-style engine label (`1.`).
    */
   shouldUseAdaptiveDocumentStyle?: () => boolean
-  reloadContentPreservingUndo?: (markdown: string) => void
-  reloadContent?: (markdown: string) => void
+  reloadContentPreservingUndo?: (markdown: string, current?: () => boolean) => void
+  reloadContent?: (markdown: string, current?: () => boolean) => void
   /** R04 — invalidate stale heading projections after an authoritative write. */
   onSourceNumberWritten?: () => void
   /** Write the numbered copy next to the document. Returns the written name. */
@@ -143,7 +143,10 @@ export class NumberingPersistenceService {
   private disposed = false
   private planning = false
   private resumeOnBind = false
+  private activation = false
   private lastPolicy?: string
+  private displayEpoch = 0
+  private lastVisibility?: boolean
   private readonly view = new SourceHeadingView()
   private baseline?: {
     current: () => boolean; plan: HeadingNumberPersistencePlan; enabled: boolean; rules: string
@@ -343,11 +346,14 @@ export class NumberingPersistenceService {
     const current = this.captureSession()
     if (!current()) { this.view.clear(); return }
     const settings = this.deps.getHeadingSettings()
-    const { canAutoMaintain, canShowNumbering } = headingNumberingState(settings)
+    const { canShowNumbering } = headingNumberingState(settings)
+    const canAutoMaintain = this.deps.automaticWriteRevision?.() !== null && headingNumberingState(settings).canAutoMaintain
     const rules = automaticHeadingRules(settings)
-    const policy = JSON.stringify([rules, settings.enabled, canShowNumbering])
+    const policy = JSON.stringify([rules, settings.enabled])
     if (policy !== this.lastPolicy) this.maintenanceEpoch++
     this.lastPolicy = policy
+    if (canShowNumbering !== this.lastVisibility) this.displayEpoch++
+    this.lastVisibility = canShowNumbering
     const previous = this.baseline
     const sourceView = typeof document !== 'undefined' && document.body.classList.contains('typora-sourceview-on')
     if (!canAutoMaintain && previous?.current()) {
@@ -363,7 +369,7 @@ export class NumberingPersistenceService {
       const plan = this.planCurrent()
       if (plan && current()) {
         // Opening or rebinding a draft establishes the comparison baseline only.
-        // Even a fully unnumbered draft must stay clean until a structural edit or save.
+        // The current session authorization decides when the baseline may be reconciled.
         this.baseline = { current, plan, enabled: canAutoMaintain, rules }
         const resume = this.resumeOnBind && canAutoMaintain
         this.resumeOnBind = false
@@ -394,6 +400,15 @@ export class NumberingPersistenceService {
   private cancelEdit() {
     if (this.autoTimer !== null) clearTimeout(this.autoTimer)
     this.autoTimer = null
+  }
+
+  reconcileOnAuthorization(): void {
+    this.activation = this.deps.automaticWriteRevision?.() !== null
+    this.refreshEditor()
+    if (this.activation && this.baseline?.current() && this.baseline.enabled) {
+      this.baseline.resuming = true
+      this.scheduleAutoSync(true)
+    }
   }
 
   private editorHasFocus() {
@@ -483,6 +498,12 @@ export class NumberingPersistenceService {
   start(): void {
     if (typeof document !== 'undefined') {
       const doc = document
+      const afterComposition = (event: Event) => {
+        if (this.pendingStructure && this.baseline?.current() &&
+            doc.getElementById('write')?.contains(event.target as Node)) this.scheduleAutoSync()
+      }
+      doc.addEventListener('compositionend', afterComposition, true)
+      this.disposers.push(() => doc.removeEventListener('compositionend', afterComposition, true))
       doc.addEventListener('focusout', this.onResumeFocusOut)
       this.disposers.push(() => doc.removeEventListener('focusout', this.onResumeFocusOut))
     }
@@ -564,7 +585,7 @@ export class NumberingPersistenceService {
   }
 
   canProtectPrefix(): boolean {
-    if (!this.isCurrentEditor() || !headingNumberingState(this.deps.getHeadingSettings()).canAutoMaintain) return false
+    if (this.deps.automaticWriteRevision?.() === null || !this.isCurrentEditor() || !headingNumberingState(this.deps.getHeadingSettings()).canAutoMaintain) return false
     const settings = this.getSettings()
     return this.permitsMaintenance(settings) && settings.protectManagedNumbers !== false
   }
@@ -1203,7 +1224,7 @@ export class NumberingPersistenceService {
     // Some native IMEs keep candidates outside Typora's DOM and deliver only
     // the final insertText. Keep the resume transaction pending while a native
     // editor owns focus so a whole-buffer reload cannot erase an unseen candidate.
-    if (automatic && this.baseline?.resuming && this.editorHasFocus()) {
+    if (automatic && this.baseline?.resuming && !this.activation && this.editorHasFocus()) {
       return this.skipped(reason, 'EDITOR_FOCUSED', '退出正文编辑后恢复标题编号')
     }
     const mode = automatic ? 'source' : modeOverride ?? settings.storageMode
@@ -1212,24 +1233,28 @@ export class NumberingPersistenceService {
     }
     const writeRevision = this.deps.automaticWriteRevision?.()
     const maintenanceEpoch = this.maintenanceEpoch
+    const displayEpoch = this.displayEpoch
     const original = this.deps.getHeadingSettings()
-    if (!headingNumberingState(original).canRefreshNumbering) {
+    if (!AUTOMATIC_SYNC_REASONS.has(reason) && !headingNumberingState(original).canRefreshNumbering) {
       return this.skipped(reason, 'NUMBERING_HIDDEN', '显示标题编号后可刷新')
     }
     if (AUTOMATIC_SYNC_REASONS.has(reason) && !headingNumberingState(original).canAutoMaintain) {
       return this.skipped(reason, 'NUMBERING_DISABLED', '自动维护已暂停，源码编号保持不变')
     }
     const full = refresh || (automatic && this.baseline?.resuming === true)
-    const policy = JSON.stringify([original, settings])
+    const syncPolicy = (heading: HeadingNumberingSettings, persistence: NumberingPersistenceSettings) =>
+      JSON.stringify([automatic ? { ...heading, headingNumberingVisible: undefined } : heading, persistence])
+    const policy = syncPolicy(original, settings)
     const automaticCurrent = () => {
       if (this.disposed || editorRevision === null || editorRevision !== this.deps.editorRevision?.()) return false
       const now = this.deps.getHeadingSettings()
-      if (policy !== JSON.stringify([now, this.getSettings()]) || maintenanceEpoch !== this.maintenanceEpoch) return false
+      if (policy !== syncPolicy(now, this.getSettings()) || maintenanceEpoch !== this.maintenanceEpoch ||
+          refresh && displayEpoch !== this.displayEpoch) return false
       if (!automatic && !refresh) return true
       return this.live && this.baseline?.current() === true && (refresh
         ? headingNumberingState(now).canRefreshNumbering : headingNumberingState(now).canAutoMaintain) &&
-        writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
-        (refresh || (!(this.baseline.resuming && this.editorHasFocus()) && this.permitsMaintenance(this.getSettings()))) &&
+        (refresh || writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.()) &&
+        (refresh || (!(this.baseline.resuming && !this.activation && this.editorHasFocus()) && this.permitsMaintenance(this.getSettings()))) &&
         (typeof document === 'undefined' || !document.body.classList.contains('typora-sourceview-on'))
     }
     const headingSettings = refresh || reason === 'reviewed-repair' ? { ...original, enabled: true } : original
@@ -1327,7 +1352,7 @@ export class NumberingPersistenceService {
     const record = policyOverride === 'adopt' ? this.trackOwnership(markdown, plan.nextMarkdown) : undefined
     if (!active() || markdown !== this.deps.getMarkdown() || !automaticCurrent()) return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
     const caret = automatic || refresh ? captureHeadingCaret(!!demoted?.size) : undefined
-    const written = this.writeMarkdown(plan.nextMarkdown)
+    const written = this.writeMarkdown(plan.nextMarkdown, automatic ? automaticCurrent : undefined)
     if (written && caret && active()) {
       if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
       this.caretFrame = requestAnimationFrame(() => {
@@ -1382,7 +1407,7 @@ export class NumberingPersistenceService {
     return () => !this.disposed && this.sessionEpoch === epoch && bound() && this.deps.history?.()?.generation === generation
   }
 
-  private writeMarkdown(markdown: string): boolean {
+  private writeMarkdown(markdown: string, permit?: () => boolean): boolean {
     const current = this.captureSession()
     if (!current()) return false
     const write = this.deps.reloadContentPreservingUndo ?? this.deps.reloadContent
@@ -1392,7 +1417,7 @@ export class NumberingPersistenceService {
     }
     this.writing = true
     try {
-      write(markdown)
+      write(markdown, permit)
       if (!current() || this.deps.getMarkdown() !== markdown) return false
       // Source revision changed: the old projection plan / decoration cache is
       // stale by definition. Recompute from the NEW source before the next read.
@@ -1505,6 +1530,7 @@ export class NumberingPersistenceService {
         if (markdown == null) return
         const prior = this.baseline?.current() ? this.baseline.plan : undefined
         if (!prior) { this.refreshEditor(); return }
+        if (this.deps.editorRevision?.() === null) return
         force = this.pendingStructure
         this.pendingStructure = false
         if (!force && !prior.changed && onlyTableStyleChanged(prior.nextMarkdown, markdown)) return
@@ -1530,7 +1556,8 @@ export class NumberingPersistenceService {
         }
         if (this.isUndone(markdown)) { this.remember(markdown); return }
         this.runSync('auto-edit')
-      }, AUTO_SYNC_DEBOUNCE_MS)
+        this.activation = false
+      }, this.activation ? 0 : AUTO_SYNC_DEBOUNCE_MS)
       return
     }
     const hot = this.readHotSettings()
@@ -1581,6 +1608,7 @@ export class NumberingPersistenceService {
 
   private resetDocumentState(): void {
     this.resumeOnBind = false
+    this.activation = false
     this.pendingStructure = false
     this.lastStructure = undefined
     this.writtenRows = undefined

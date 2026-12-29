@@ -11,7 +11,7 @@ vi.mock('@typora-community-plugin/core', () => ({
 }))
 vi.mock('./style.scss', () => ({}))
 
-it.each(['stale-heading', 'replaced-heading', 'repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition', 'delegated'])('commits only the live combined save: %s', async scenario => {
+it.each(['stale-heading', 'replaced-heading', 'repeat', 'edit-undo', 'reopen', 'locked', 'disk-conflict', 'composition', 'delegated', 'protected'])('commits only the live combined save: %s', async scenario => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'inkchapter-save-'))
   host.filePath = path.join(dir, 'chapter.md')
   host.text = '# Title\r\n\r\n![test](a.png)\r\n\r\nFigure Test'
@@ -45,12 +45,15 @@ it.each(['stale-heading', 'replaced-heading', 'repeat', 'edit-undo', 'reopen', '
   disposers.push(() => root.remove())
   vi.useFakeTimers()
   try {
-    if (scenario === 'stale-heading' || scenario === 'replaced-heading') {
+    expect(plugin.source.writeControl.enabled).toBe(false)
+    if (scenario !== 'protected') plugin.source.writeControl.toggle()
+    if (scenario === 'protected' || scenario === 'stale-heading' || scenario === 'replaced-heading') {
       const original = host.text
       plugin.source.handlePersistenceSave()
       expect(host.writes).toBe(0)
       expect(host.text).toBe(original)
       expect(commits).toEqual([])
+      expect(plugin.source.writeControl.enabled).toBe(scenario !== 'protected')
       return
     }
     if (scenario === 'delegated') {
@@ -135,6 +138,7 @@ it.each(['composition', 'fast-repeat', 'editing', 'empty', 'locked', 'removed-in
     try {
       vi.spyOn(fs.promises, 'readFile').mockImplementation(async () => fs.readFileSync(file, 'utf8'))
       expect(() => plugin.onload()).toThrow('listeners registered')
+      plugin.source.writeControl.toggle()
       const ime = !['editing', 'empty', 'locked'].includes(scenario)
       if (ime) target.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }))
       host.text = scenario === 'empty' ? '' : '# Interim'

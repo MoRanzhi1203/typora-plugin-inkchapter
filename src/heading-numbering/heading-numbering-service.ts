@@ -3209,7 +3209,7 @@ export class HeadingNumberingService {
   }
 
   toggle(): void {
-    if (headingNumberingState(this.s).canShowNumbering) this.changeHeadingSwitch('enabled', !this.s.enabled)
+    this.changeHeadingSwitch('enabled', !this.s.enabled)
   }
 
   isHeadingNumberingVisible(): boolean {

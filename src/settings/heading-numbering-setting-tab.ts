@@ -2085,9 +2085,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const enableCb = document.createElement('input')
     enableCb.type = 'checkbox'
     enableCb.checked = s.enabled
-    enableCb.disabled = !headingNumberingState(s).canShowNumbering
     enableCb.onclick = () => {
-      if (enableCb.disabled) return
       this.ensureDraft()
       this.headingDraft!.enabled = enableCb.checked
       this.rerender()
@@ -2099,7 +2097,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const visibleCb = document.createElement('input')
     visibleCb.type = 'checkbox'
     visibleCb.checked = s.headingNumberingVisible !== false
-    visibleCb.title = '隐藏编号时暂停自动维护、刷新和编号检测，保留已有编号与维护偏好'
+    visibleCb.title = '隐藏编号时暂停编号刷新和编号检测，保留已有编号与维护偏好'
     visibleCb.onclick = () => {
       this.ensureDraft()
       this.headingDraft!.headingNumberingVisible = visibleCb.checked

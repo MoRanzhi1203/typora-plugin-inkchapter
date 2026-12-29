@@ -88,9 +88,11 @@ export const activate: PackageFeature = (host, scope) => {
     if (pending !== undefined || scope.signal.aborted) return
     pending = requestAnimationFrame(() => { pending = undefined; refresh() })
   }
-  const write = (markdown: string) => {
+  const write = (markdown: string, permit?: () => boolean) => {
     if (!current()) throw Error('SOURCE_UNBOUND')
-    session.commit(markdown, 'numbering', session.lease())
+    const lease = session.lease()
+    if (permit) session.commitAutomatic(markdown, 'numbering', lease, permit)
+    else session.commit(markdown, 'numbering', lease)
   }
   const persistence: NumberingPersistenceService = new NumberingPersistenceService({
     editorRevision: () => !current() || session.composing ? null : session.revision,

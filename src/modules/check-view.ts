@@ -6,6 +6,8 @@ import { defaultPanel, readPanelRows, type PanelOptions, type PanelRequest, type
 import { selectDocumentDiagnostics } from '../document-utilities/diagnostic-domain-v1'
 import { filterProjectionsBySeverity, flattenDiagnosticsToProjections } from '../document-utilities/document-diagnostic-drawer-order-v514-r1'
 import { filterProjectionsByProblemType, groupProjectionsByProblemType, sortProjections } from '../document-utilities/document-diagnostic-view-order-v1'
+import { mountDocumentWriteControls } from '../document-utilities/document-write-controls'
+import type { DocumentWriteControls } from '../document-utilities/document-write-controls'
 import type { RepairActions } from './check-service'
 
 function button(label: string, click: () => void) {
@@ -20,18 +22,20 @@ export class CheckView {
   private list = document.createElement('div')
   private note = document.createElement('div')
   private previewBox = document.createElement('div')
+  private controlsEl = document.createElement('div')
+  private stopControls?: () => void
   private chip = button('文档检查', () => this.panel.hidden ? this.open() : this.close())
   private locator = new DocumentDiagnosticLocator({ getContainer: resolveEditorScrollContainer })
   constructor(private snapshot: () => DocumentDiagnosticsSnapshot | null,
     private actions: () => RepairActions | undefined, private recheck: () => void,
-    private headings: Map<string, HTMLElement>) {
+    private headings: Map<string, HTMLElement>, private controls?: DocumentWriteControls) {
     this.shell.className = 'ic-check inkchapter-doc-toolbar-ui'
     this.panel.hidden = this.shell.hidden = true
     this.panel.setAttribute('aria-label', '文档检查')
     this.note.setAttribute('role', 'status')
     this.note.setAttribute('aria-live', 'polite')
     this.shell.onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); this.close(); this.chip.focus() } }
-    this.panel.append(this.note, this.previewBox, this.list)
+    this.panel.append(this.controlsEl, this.note, this.previewBox, this.list)
     this.shell.append(this.panel, this.chip)
     document.body.append(this.shell)
   }
@@ -58,8 +62,12 @@ export class CheckView {
         this.chip.getAttribute('aria-expanded') !== String(next.open)) return
     return readPanelRows({ ...this.options,open:next.open },this.list,next.open ? this.rows(frame) : [],50)
   }
-  open() { this.panel.hidden = false; this.render(this.snapshot()) }
-  private close() { this.panel.hidden = true; this.chip.setAttribute('aria-expanded', 'false'); this.actions()?.cancel(); this.list.replaceChildren(); this.message('') }
+  open() {
+    this.panel.hidden = false
+    if (this.controls && !this.stopControls) this.stopControls = mountDocumentWriteControls(this.controlsEl, this.controls)
+    this.render(this.snapshot())
+  }
+  private close() { this.stopControls?.(); this.stopControls = undefined; this.panel.hidden = true; this.chip.setAttribute('aria-expanded', 'false'); this.actions()?.cancel(); this.list.replaceChildren(); this.message('') }
   reset() { this.options = defaultPanel; this.close(); this.shell.hidden = true; this.locator.clearHighlight() }
   dispose() { this.reset(); this.shell.remove() }
   private messageRevision?: number
@@ -73,8 +81,15 @@ export class CheckView {
     if (panel) { this.panel.hidden = false; this.message(''); this.previewBox.append(panel) }
   }
   render(frame: DocumentDiagnosticsSnapshot | null) {
-    this.shell.hidden = !frame
-    if (!frame) { this.list.replaceChildren(); return }
+    const available = this.controls?.state()?.available === true
+    this.shell.hidden = !frame && !available
+    if (!frame) {
+      this.chip.textContent = '文档控制'
+      this.chip.dataset.level = 'off'
+      this.chip.setAttribute('aria-expanded', String(!this.panel.hidden))
+      this.list.replaceChildren()
+      return
+    }
     if (this.messageRevision != null && this.messageRevision !== frame.sourceRevision) this.message('')
     const items = selectDocumentDiagnostics(frame.diagnostics), actions = this.actions()
     this.chip.textContent = items.length ? '文档检查 · ' + items.length : frame.statusVerified === false ? '检查待复核' : '文档检查 · 无问题'

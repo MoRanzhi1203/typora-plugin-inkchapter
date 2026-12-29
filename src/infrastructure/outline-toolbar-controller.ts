@@ -71,7 +71,7 @@ class OutlineToolbarController {
       }
       groups.push([
         { label: '显示标题编号', checked: state.displayEnabled, run: run(numbering.toggleNumberingVisibility, false) },
-        { label: '自动维护标题编号', checked: state.autoMaintainEnabled, disabled: !state.displayEnabled, run: run(numbering.toggleNumbering) },
+        { label: '自动维护标题编号', checked: state.autoMaintainEnabled, run: run(numbering.toggleNumbering, false) },
         { label: '刷新标题编号', disabled: !state.canRefreshNumbering, run: run(numbering.refreshNumbering) },
       ])
     }

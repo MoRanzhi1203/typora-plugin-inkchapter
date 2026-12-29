@@ -26,6 +26,8 @@ import {
   filterDiagnosticItems,
   sortDiagnosticItems,
 } from './document-hub-model'
+import { mountDocumentWriteControls } from './document-write-controls'
+import type { DocumentWriteControls } from './document-write-controls'
 import type { DocumentStatusView } from './document-status-indicator'
 import { buildFixPanel, type FixPanelHandlers, type FixPanelState } from './document-diagnostic-fix-panel'
 
@@ -51,6 +53,7 @@ export interface DocumentHubActions {
 
 export interface DocumentHubControllerOptions {
   mountEl: HTMLElement
+  writeControls?: DocumentWriteControls
   actions: DocumentHubActions
   getHint?: () => string | null
   recovery?: () => HTMLElement
@@ -99,6 +102,8 @@ export class DocumentHubController {
   private rootEl: HTMLDivElement | null = null
   private layoutEl: HTMLDivElement | null = null
   private headerEl: HTMLDivElement | null = null
+  private writeControlsEl?: HTMLElement
+  private stopWriteControls?: () => void
   private statusEl: HTMLButtonElement | null = null
   private squareEl: HTMLSpanElement | null = null
   private lockButton?: HTMLButtonElement
@@ -197,7 +202,11 @@ export class DocumentHubController {
     panel.setAttribute('aria-label', '文档工具内容')
     if (this.options.diagnosticList) panel.appendChild(this.options.diagnosticList)
 
-    layout.append(row, panel)
+    if (this.options.writeControls) {
+      this.writeControlsEl = document.createElement('div')
+      this.writeControlsEl.hidden = true
+    }
+    layout.append(row, ...(this.writeControlsEl ? [this.writeControlsEl] : []), panel)
     root.append(layout)
     this.options.mountEl.appendChild(root)
     this.rootEl = root
@@ -367,6 +376,10 @@ export class DocumentHubController {
     if (!this.rootEl) this.mount()
     if (this.mode === 'expanded') return
     this.mode = 'expanded'
+    if (this.writeControlsEl && this.options.writeControls) {
+      this.writeControlsEl.hidden = false
+      this.stopWriteControls = mountDocumentWriteControls(this.writeControlsEl, this.options.writeControls)
+    }
     this.tab = 'diagnostics'
     this.severityFilter = 'all'
     this.closePopup()
@@ -387,6 +400,12 @@ export class DocumentHubController {
   close(): void {
     if (this.mode !== 'expanded') return
     this.mode = 'collapsed'
+    this.stopWriteControls?.()
+    this.stopWriteControls = undefined
+    if (this.writeControlsEl) {
+      this.writeControlsEl.hidden = true
+      this.writeControlsEl.replaceChildren()
+    }
     if (this.tab === 'diagnostics') this.options.onDiagnosticsHidden?.()
     this.objectCurrent = undefined
     this.options.onImagesHidden?.()

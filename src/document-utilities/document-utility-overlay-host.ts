@@ -1207,6 +1207,7 @@ export interface DocumentUtilitiesOverlayOptions {
    * provider 只读；批量动作只在用户点击面板按钮后执行。
    */
   documentHub?: {
+    writeControls?: import('./document-write-controls').DocumentWriteControls
     getImageSummary: () => DocumentHubImageSummary | null
     releaseImages?: () => void
     uploadAll: () => void
@@ -23885,6 +23886,7 @@ export class DocumentUtilityOverlayHost {
     this.drawerEl = this.createDiagnosticList()
     this.documentHub = new DocumentHubController({
       mountEl: mount,
+      writeControls: this.opts.documentHub?.writeControls,
       actions: {
         recheck: () => { this.requestDiagnosticsRecompute('DOCUMENT_HUB_RECHECK'); this.refreshDocumentHub() },
         toggleLock: () => this.toggleLock(),

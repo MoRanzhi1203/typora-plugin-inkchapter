@@ -111,7 +111,7 @@ export function beginImageEdit(source: SourceSession, img: HTMLImageElement, opt
 /** Only a trusted native edit may synchronize an already matching caption and alt text. */
 export function bindPairedNames(source: SourceSession) {
   let active = true
-  let pending: SourceLease | undefined
+  let pending: { lease: SourceLease; permit: () => boolean } | undefined
   const capture = (event: Event) => {
     const composing = event.type === 'compositionstart'
     if (!composing && (source.composing || (event as InputEvent).isComposing)) return
@@ -122,21 +122,24 @@ export function bindPairedNames(source: SourceSession) {
     const anchor = window.getSelection()?.anchorNode
     const local = anchor instanceof Element ? anchor : anchor?.parentElement
     if (!local?.closest('.inkchapter-source-caption-figure,.md-image') && (composing || !event.target.closest('#typora-source'))) return
-    try { pending = source.lease() } catch { /* No verified document. */ }
+    const permit = source.writeControl.capture()
+    if (!permit) return
+    try { pending = { lease: source.lease(), permit } } catch { /* No verified document. */ }
   }
   const sync = (event: Event) => {
     if (source.composing || (event as InputEvent).isComposing) return
-    const before = pending
+    const operation = pending
     pending = undefined
-    if (!before || !event.isTrusted) return
+    if (!operation || !event.isTrusted) return
+    const { lease: before, permit } = operation
     queueMicrotask(() => {
-      if (!active || source.disposed || source.composing || source.isSourceWriteBlocked()) return
+      if (!permit() || !active || source.disposed || source.composing || source.isSourceWriteBlocked()) return
       try {
         const live = source.lease()
         if (live.key !== before.key || live.generation !== before.generation || live.root !== before.root ||
             live.editor !== before.editor || live.renderer !== before.renderer) return
         const next = pairedImageEdit(before.markdown, live.markdown, live.key)
-        if (next && next !== live.markdown) source.commit(next, 'image', live)
+        if (next && next !== live.markdown) source.commitAutomatic(next, 'image', live, permit)
       } catch { /* Uncertain or stale pair: leave native input intact. */ }
     })
   }

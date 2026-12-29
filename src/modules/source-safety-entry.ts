@@ -71,6 +71,8 @@ export const activate: PackageFeature = (host, scope) => {
     syncLock()
     return guard.isLocked() === next
   }
+  scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.document.toggle-write',
+    title: '切换当前文档自动写入', scope: 'editor', hotkey: 'Ctrl+Alt+M', callback: () => session.writeControl.toggle() }))
   command('lock', '墨章：锁定或解锁当前文档', () => {
     const id = key()
     if (!id || session.composing || scope.signal.aborted || document.body.classList.contains('typora-sourceview-on')) {

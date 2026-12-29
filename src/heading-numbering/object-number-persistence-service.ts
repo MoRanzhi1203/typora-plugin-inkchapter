@@ -56,8 +56,8 @@ export interface ObjectNumberPersistenceDeps {
    */
   shouldUseAdaptiveDocumentStyle?: () => boolean
   getActiveFilePath?: () => string | null
-  reloadContentPreservingUndo?: (markdown: string, removeOwned?: boolean) => void
-  reloadContent?: (markdown: string) => void
+  reloadContentPreservingUndo?: (markdown: string, removeOwned?: boolean, current?: () => boolean) => void
+  reloadContent?: (markdown: string, removeOwned?: boolean, current?: () => boolean) => void
   writeExportFile?: (fileName: string, content: string) => string | null
   notify?: (kind: 'info' | 'warning' | 'error', message: string) => void
   automaticWriteRevision?: () => number | null
@@ -509,7 +509,9 @@ export class ObjectNumberPersistenceService {
     const settings = this.getSettings()
     const mode = modeOverride ?? settings.storageMode
     if (mode !== 'source') return this.skipped(reason, 'NOT_SOURCE_MODE', '当前存储模式不写入源码')
-    const automatic = ['save-object', 'auto-edit-object', 'auto-structure-stale-repair'].includes(reason)
+    const automatic = ['save-object', 'auto-edit-object', 'auto-structure-stale-repair', 'activate-object'].includes(reason)
+    const current = automatic ? this.captureAutomaticWrite() : undefined
+    if (current && !current()) return this.skipped(reason, 'WRITE_DENIED', '当前文档自动写入已暂停')
     const configs = this.sourceConfigs(settings, automatic)
     if (!this.isAnyKindEnabled(configs)) return this.skipped(reason, 'NUMBERING_DISABLED', '图表与代码编号均已关闭，源码保持不变')
 
@@ -559,7 +561,7 @@ export class ObjectNumberPersistenceService {
       }
       return result
     }
-    if (!this.writeMarkdown(plan.nextMarkdown)) {
+    if (!this.writeMarkdown(plan.nextMarkdown, false, current)) {
       return this.failed(reason, 'WRITE_FAILED', '写入失败：编辑器不支持内容替换')
     }
     commitOwnership(plan.nextMarkdown)
@@ -585,7 +587,7 @@ export class ObjectNumberPersistenceService {
       || (configs.formula.enabled && /(?:"ic:equation"|\\label\{eq-ic-)/.test(markdown ?? this.deps.getMarkdown() ?? ''))
   }
 
-  private writeMarkdown(markdown: string, removeOwned = false): boolean {
+  private writeMarkdown(markdown: string, removeOwned = false, current?: () => boolean): boolean {
     const write = this.deps.reloadContentPreservingUndo ?? this.deps.reloadContent
     if (!write) {
       this.sourceUnavailable = true
@@ -593,7 +595,8 @@ export class ObjectNumberPersistenceService {
     }
     this.writing = true
     try {
-      write(markdown, removeOwned)
+      if (current && !current()) return false
+      write(markdown, removeOwned, current)
       if (this.deps.getMarkdown() !== markdown) return false
       return true
     } catch {
@@ -621,6 +624,14 @@ export class ObjectNumberPersistenceService {
     if (JSON.stringify(current) === JSON.stringify(merged)) return
     const next = withObjectDocumentOwnership(config, documentKey, merged)
     this.deps.settings.set(OBJECT_NUMBER_PERSISTENCE_SETTINGS_KEY as keyof InkChapterSettings, next as never)
+  }
+
+  reconcileOnAuthorization(): void {
+    this.cancelPendingSync()
+    const hot = this.readHotSettings()
+    if (hot.storageMode === 'source' && hot.syncTiming !== 'manual' && this.captureAutomaticWrite()()) {
+      this.runSync('activate-object')
+    }
   }
 
   private captureAutomaticWrite() {

@@ -11,6 +11,7 @@ import { DocumentRecoveryView } from '../document-utilities/document-recovery-vi
 import { DocumentRecoveryStore } from '../infrastructure/document-recovery-store'
 import { SourceDiskGuard } from '../infrastructure/source-disk-guard'
 import { TaskStatus } from '../document-utilities/task-status'
+import { DocumentWriteControl } from '../infrastructure/document-write-control'
 import { activeMarkdownEditor, type DocumentBinding } from '../infrastructure/document-binding'
 import { pickFolderNative } from '../infrastructure/folder-picker'
 import { documentBinding, finishFenceLanguageEdit } from './document-context'
@@ -86,7 +87,17 @@ export class SourceSession {
   }
   private editBarrier?: () => void
   private handoffRevision = 0
-  get automaticWriteRevision() { return this.delegated ? null : this.handoffRevision }
+  readonly writeControl = new DocumentWriteControl(() => {
+    if (this.disposed || this.opening) return
+    const { editorPath, activePath, mismatch } = this.binding()
+    if (mismatch && (editorPath || activePath)) return
+    if (!document.getElementById('write')) return
+    return { key: editorPath ?? '', tab: this.app.workspace.activeLeaf, generation: this.generation }
+  })
+  get automaticWriteRevision() {
+    const revision = this.writeControl.revision
+    return this.delegated || revision === null ? null : revision + this.handoffRevision
+  }
   get delegated() { return !!this.editBarrier }
   holdEditor(reclaim: () => void, unlockOnly = false) {
     if (this.delegated || this.disposed || this.composing || this.host.locked() !== unlockOnly) throw Error('SOURCE_WRITE_DENIED')
@@ -306,6 +317,7 @@ export class SourceSession {
     this.openedVersion = undefined
     this.path = undefined
     this.generation++
+    this.writeControl.switched()
     this.host.changed?.()
   }
   isCurrent(lease: SourceLease): boolean {
@@ -321,10 +333,15 @@ export class SourceSession {
   commit(next: string, action: SourceAction, lease = this.lease(), fenceLanguages?: readonly SourcePatch[], authorizeRecovery?: () => boolean,
     authorizeAgent?: (lease: SourceLease, next: string) => boolean, delegated?: () => boolean,
     sectionMove?: import('../infrastructure/section-rotation').Rotation,
-    reviewedBody?: import('../infrastructure/reviewed-object-body').ReviewedBody): void {
+    reviewedBody?: import('../infrastructure/reviewed-object-body').ReviewedBody,
+    automatic?: () => boolean): void {
     this.reloadWitness = new WeakSet<object>()
     if (reviewedBody && delegated) throw Error('APPROVAL_REQUIRED')
     if (this.disposed) throw Error('SOURCE_UNBOUND')
+    if ((action === 'save' || action === 'migrate-indent' || automatic) && !automatic?.()) throw Error('SOURCE_WRITE_DENIED')
+    const sessionPermit = automatic && this.writeControl.capture()
+    if (automatic && !sessionPermit) throw Error('SOURCE_WRITE_DENIED')
+    const authorized = () => !automatic || !!sessionPermit?.() && automatic()
     const bound = this.binding()
     if (action !== 'recovery' && !this.disk.allows(bound.editorPath ?? bound.activePath, lease.markdown)) {
       emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action, decision: 'REFUSE_WRITE' })
@@ -339,13 +356,14 @@ export class SourceSession {
         // unlocked. Services can initialize before DocumentUtilities, and
         // diagnostics/lock setup may fail; source mutations must wait until
         // the owner of the lock state is available.
-        return !this.composing && !this.disposed && !this.userLocked() &&
+        return authorized() && !this.composing && !this.disposed && !this.userLocked() &&
           (delegated ? (action === 'agent' || action === 'recovery' && !!authorizeRecovery) && this.delegated && delegated() : !this.delegated)
       },
       allowProperties: this.host.allowProperties,
       allowIndentMigration: this.host.allowIndentMigration,
       allowTagRemoval: this.host.allowTagRemoval,
       write: markdown => {
+        if (!authorized()) throw Error('SOURCE_WRITE_DENIED')
         if (action !== 'recovery' && this.protection && !this.disk.allows(lease.key,lease.markdown)) throw Error('SOURCE_DISK_CONFLICT')
         const bindOptions = action === 'agent' || action === 'recovery' && delegated ? captureReloadOptions(File as unknown as { finalNewline?: boolean }, editor as unknown as TyporaUndoApi) : undefined
         const rollback = action === 'caption' || action === 'properties' || action === 'numbering' || action === 'save'
@@ -363,6 +381,9 @@ export class SourceSession {
         }
       },
     })
+  }
+  commitAutomatic(next: string, action: SourceAction, lease: SourceLease, permit: () => boolean): void {
+    this.commit(next, action, lease, undefined, undefined, undefined, undefined, undefined, undefined, permit)
   }
   private rollbackReload(lease: SourceLease, next: string, handoff: number, rollback: () => boolean) {
     try {
@@ -420,7 +441,8 @@ export class SourceSession {
     const markdown = lease.markdown
     // will-save cannot cancel Typora's own save. Skip all plugin edits and
     // ownership during composition/lock, but still observe the exact snapshot.
-    const canPlan = markdown !== '' && !this.composing && !this.isSourceWriteBlocked()
+    const permit = this.writeControl.capture()
+    const canPlan = !!permit && markdown !== '' && !this.composing && !this.isSourceWriteBlocked()
     const numbering = canPlan ? this.host.headings?.() : undefined
     const objects = canPlan ? this.host.objects?.() : undefined
     const previous = this.pendingSave
@@ -484,7 +506,7 @@ export class SourceSession {
       // their source or owner changed during planning.
       if (headingApplied && (this.host.headings?.() !== numbering || headingCurrent?.() === false)) return
       if (objectApplied && this.host.objects?.() !== objects) return
-      if (applied) this.commit(next, 'save', lease)
+      if (applied && permit) this.commitAutomatic(next, 'save', lease, permit)
       // reloadContent can advance the edit revision synchronously. Observe
       // the buffer it actually produced, and never transfer an old plan to
       // an identical-looking buffer after undo, reopen or a different tab.
@@ -545,9 +567,28 @@ export class SourceSession {
     }
   }
 
+  private reconcileAuthorized() {
+    const permit = this.writeControl.capture()
+    this.host.headings?.()?.reconcileOnAuthorization?.()
+    if (permit) queueMicrotask(() => {
+      if (!permit() || this.composing) return
+      const owner = this.host.objects?.()
+      if (owner) {
+        const timer = setTimeout(() => {
+          this.waiting.delete(timer)
+          if (permit() && !this.composing && !this.isSourceWriteBlocked() && this.host.objects?.() === owner) {
+            owner.reconcileOnAuthorization?.()
+          }
+        }, 0)
+        this.waiting.set(timer, () => {})
+      }
+    })
+  }
+
   listen() {
     if (this.disposed) this.tasks = this.host.tasks ?? new TaskStatus()
     this.disposed = false
+    this.register(this.writeControl.subscribe(() => this.reconcileAuthorized()))
     const rememberDisk = () => {
       const binding = this.binding()
       if (!binding.mismatch && binding.editorPath) {
@@ -619,5 +660,6 @@ export class SourceSession {
     if (!this.host.tasks) this.tasks.dispose()
     else this.tasks.foreground(true)
     this.generation++
+    this.writeControl.reset()
   }
 }

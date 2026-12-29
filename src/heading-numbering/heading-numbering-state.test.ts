@@ -6,7 +6,7 @@ it.each(Array.from({ length: 16 }, (_, n) => n))('derives heading runtime permis
   const preferences = Object.freeze({ enabled: auto, headingNumberingVisible: display })
   expect(headingNumberingState(preferences, checks, moduleEnabled)).toEqual({
     moduleEnabled, displayEnabled: display, autoMaintainEnabled: auto,
-    canShowNumbering: n >= 12, canAutoMaintain: n >= 14,
+    canShowNumbering: n >= 12, canAutoMaintain: moduleEnabled && auto,
     canRefreshNumbering: n >= 12, canRunNumberingDiagnostics: n === 13 || n === 15,
   })
 })

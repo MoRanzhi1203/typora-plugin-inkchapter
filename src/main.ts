@@ -1879,6 +1879,8 @@ export default class extends Plugin<InkChapterSettings> {
   private hints?: ReturnType<typeof installHints>
   private prepareIndentMigration(filePath: string, original: string) {
     try {
+      const permit = this.source.writeControl.capture()
+      if (!permit) return
       const lease = this.source.lease()
       if (!this.source.isCurrent(lease) || lease.markdown !== original || !path.isAbsolute(filePath) ||
         this.source.binding().activePath !== lease.key || this.app.workspace.activeFile !== filePath || this.source.composing || this.isSourceWriteBlocked() ||
@@ -1886,7 +1888,7 @@ export default class extends Plugin<InkChapterSettings> {
       return (clean: string): 'verified' | 'unchanged' | 'uncertain' => {
         if (!this.source.isCurrent(lease)) return 'unchanged'
         try {
-          this.source.commit(clean, 'migrate-indent', lease)
+          this.source.commitAutomatic(clean, 'migrate-indent', lease, permit)
           return 'verified'
         } catch {
           // A throwing host can already have consumed the new buffer. Preserve its layout in that case.
@@ -2661,11 +2663,9 @@ export default class extends Plugin<InkChapterSettings> {
           ?? { entries: [], counterPolicy: 'skip' },
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: boundNumberingFile,
-        reloadContentPreservingUndo: (markdown: string) => {
-          this.source.commit(markdown, 'numbering')
-        },
-        reloadContent: (markdown: string) => {
-          this.source.commit(markdown, 'numbering')
+        reloadContentPreservingUndo: (markdown, current) => {
+          if (current) this.source.commitAutomatic(markdown, 'numbering', this.source.lease(), current)
+          else this.source.commit(markdown, 'numbering')
         },
         // R04 — a source write invalidates the cached projection plan. Recompute
         // immediately AND after the editor has settled so a correct source
@@ -2707,6 +2707,8 @@ export default class extends Plugin<InkChapterSettings> {
         },
         registerDisposable: (fn) => this.register(fn),
       })
+      this.registerCommand({ id: 'inkchapter.document.toggle-write', title: '切换当前文档自动写入', scope: 'editor',
+        hotkey: 'Ctrl+Alt+M', callback: () => this.source.writeControl.toggle() })
       persistence.start()
       this.register(() => persistence.dispose())
       this.numberingPersistence = persistence
@@ -2746,8 +2748,9 @@ export default class extends Plugin<InkChapterSettings> {
         getObjectNumberingConfigs: markdown => this.resolveEffectiveObjectNumberingConfigs(markdown),
         shouldUseAdaptiveDocumentStyle: () => this.numberingService?.isAdaptiveDocumentStyleActive() ?? false,
         getActiveFilePath: boundNumberingFile,
-        reloadContentPreservingUndo: (markdown: string, removeOwned) => {
-          this.source.commit(markdown, removeOwned ? 'remove-owned-tag' : 'numbering')
+        reloadContentPreservingUndo: (markdown, removeOwned, current) => {
+          if (current) this.source.commitAutomatic(markdown, 'numbering', this.source.lease(), current)
+          else this.source.commit(markdown, removeOwned ? 'remove-owned-tag' : 'numbering')
         },
         writeExportFile: (fileName: string, content: string) => {
           try {
@@ -3190,6 +3193,12 @@ export default class extends Plugin<InkChapterSettings> {
         },
         // V5.1 — 文档管理中心图片区：状态方块点击后展示当前文档策略与批量入口。
         documentHub: {
+          writeControls: {
+            state: () => this.source.writeControl,
+            toggle: () => this.source.writeControl.toggle(),
+            shortcut: () => Object.values(this.app.commands.commandMap).find(command => command.id.endsWith(':inkchapter.document.toggle-write'))?.hotkey ?? '',
+            subscribe: listener => this.source.writeControl.subscribe(listener),
+          },
           releaseImages: () => { this.imagePanelTask?.abort(); this.releaseImageList() },
           getImageSummary: () => {
             try { return this.buildDocumentHubImageSummary(contentBlockClipboard) } catch { return null }
@@ -5265,15 +5274,16 @@ export default class extends Plugin<InkChapterSettings> {
       const handleFiles = (settings:ImageSettings) => settings.enabled && settings.placement !== 'preserve' &&
         (settings.referenceMode !== 'local-relative' || settings.saveLocations.includes('gallery') ||
           settings.saveLocations.includes('cloud') && settings.autoUpload || ['document','project'].includes(settings.placement))
-      this.register(bindInlineFiles(() => !!this.imageScopeStore?.isReadyForTransfer() && handleFiles(this.imageSettingsForEditor()), async (files, paragraph) => {
+      this.register(bindInlineFiles(() => this.source.writeControl.enabled && !!this.imageScopeStore?.isReadyForTransfer() && handleFiles(this.imageSettingsForEditor()), async (files, paragraph) => {
+        const permit = this.source.writeControl.capture()
         const transfer = this.captureImageTransfer()
-        if (!transfer || !handleFiles(transfer.settings) || this.imageConversion) throw Error('请核对文档、图片设置及运行中的图片任务。')
+        if (!permit || !transfer || !handleFiles(transfer.settings) || this.imageConversion) throw Error('请核对文档、图片设置及运行中的图片任务。')
         const { lease,settings } = transfer
         const md = lease.markdown, offset = imageInsertionPoint(md,paragraph)
         const root = paragraph.parentElement, text = paragraph.textContent
         const task = this.imageConversion = new AbortController()
         const upload = this.imageUploadController.signal, cancel = () => task.abort()
-        const current = () => !task.signal.aborted && !upload.aborted && paragraph.isConnected && paragraph.parentElement === root &&
+        const current = () => permit() && !task.signal.aborted && !upload.aborted && paragraph.isConnected && paragraph.parentElement === root &&
           paragraph.textContent === text && transfer.current() && this.source.disk.allows(lease.key,md)
         upload.addEventListener('abort',cancel,{once:true})
         try {
@@ -5293,7 +5303,7 @@ export default class extends Plugin<InkChapterSettings> {
           if (issue) throw Error(issue)
           await result.verify()
           if (!current() || imageInsertionPoint(md,paragraph)!==offset) throw Error('文档或图片设置已变化，已取消插入')
-          this.source.commit(inserted.markdown,'image',lease)
+          this.source.commitAutomatic(inserted.markdown, 'image', lease, current)
           this.imageInsertionController?.acceptInserted(inserted.markdown)
           if (result.warning) this.tasks.warning('墨章：'+result.warning)
         } finally {
@@ -5306,12 +5316,17 @@ export default class extends Plugin<InkChapterSettings> {
       this.imageInsertionController = new ImageInsertionController({
         getUploadSignal: () => this.imageUploadController.signal,
         getGeneration: () => this.source.generation,
-        getSettings: () => this.imageSettingsForEditor(),
+        getSettings: () => {
+          const settings = this.imageSettingsForEditor()
+          return this.source.writeControl.enabled ? settings : { ...settings, enabled: false }
+        },
         getMarkdown: () => {
           try { return this.source.lease().markdown } catch { return null }
         },
         getDocumentPath: () => this.source.binding().editorPath,
         captureSource: decision => {
+          const permit = this.source.writeControl.capture()
+          if (!permit) return null
           let lease: SourceLease
           try { lease = this.source.lease() } catch { return null }
           const refs = parseMarkdownImageReferences(lease.markdown, lease.key)
@@ -5319,14 +5334,14 @@ export default class extends Plugin<InkChapterSettings> {
           const ref = refs[0]
           if (refs.length !== 1 || ref.syntax !== 'markdown-inline' ||
               lease.markdown.slice(ref.tokenStart, ref.tokenEnd) !== decision.rawToken) return null
-          const current = () => !!this.imageScopeStore?.isReadyForTransfer() && !this.source.composing && !this.isSourceWriteBlocked() &&
+          const current = () => permit() && !!this.imageScopeStore?.isReadyForTransfer() && !this.source.composing && !this.isSourceWriteBlocked() &&
             this.source.isCurrent(lease) && this.source.disk.allows(lease.key, lease.markdown)
           return { current, rewrite: (from, to) => {
             if (!current() || from !== ref.rawDestination) return false
             const outcome = applyReferenceDestination(lease.markdown, ref, to)
             if (!outcome) return false
             if (outcome.kind === 'REWRITTEN') {
-              this.source.commit(outcome.markdown, 'image', lease)
+              this.source.commitAutomatic(outcome.markdown, 'image', lease, current)
               this.invalidateImageEvidenceDestinations([from, to])
             }
             return true
@@ -5344,6 +5359,8 @@ export default class extends Plugin<InkChapterSettings> {
           return { ok: true, destination: relativeMarkdownImagePath(documentPath, result.filePath) }
         },
         saveAdded: async (previous,next,valid) => {
+          const permit = this.source.writeControl.capture()
+          if (!permit) return 0
           const settings = this.imageSettingsForEditor()
           if (!handleFiles(settings) || this.imageConversion || !valid()) return 0
           const file = this.source.binding().editorPath
@@ -5355,7 +5372,7 @@ export default class extends Plugin<InkChapterSettings> {
           const rows = parseMarkdownImageReferences(next,file).filter(r=>targets.has(r.referenceId) && r.syntax !== 'markdown-reference')
           if (!rows.length) return 0
           const task = this.imageConversion = new AbortController()
-          const current = () => !task.signal.aborted && valid() && transfer.current() && this.source.disk.allows(file,next)
+          const current = () => permit() && !task.signal.aborted && valid() && transfer.current() && this.source.disk.allows(file,next)
           const refresh = () => this.refreshImageTransfer(current)
           try {
             const result = await prepareInsertedImages(next,file,rows,settings,{
@@ -5366,7 +5383,7 @@ export default class extends Plugin<InkChapterSettings> {
             if (!result.changed || !current()) return 0
             if (result.markdown.length - next.length > 1024 * 1024 && !confirm('内嵌后文档将增加超过 1 MiB，继续？')) return 0
             await result.verify()
-            this.source.commit(result.markdown,'image',transfer.lease)
+            this.source.commitAutomatic(result.markdown, 'image', transfer.lease, current)
             return result.changed
           } finally { if (this.imageConversion === task) this.imageConversion = undefined }
         },
