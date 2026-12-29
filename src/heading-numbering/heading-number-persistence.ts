@@ -246,7 +246,7 @@ export interface HeadingNumberPlanOptions {
   /** Exact rows written in this live session, for recognition only, never edit authorization. */
   writtenAlphabeticRows?: ReadonlySet<string>
   historicalGaps?: ReadonlySet<string>
-  historicalGapLines?: ReadonlySet<number>
+  reconcileAll?: boolean
   /** A surviving heading still carries its old level's prefix until reflow. */
   changedLevelLines?: ReadonlySet<number>
   /** Compute the complete outline but write only explicitly reviewed source lines. */
@@ -598,11 +598,23 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     return keep(invalidSource ? 'unresolved' : resolvePassiveOwnership(detected, previous))
   }
 
+  if (options.reconcileAll) {
+    // Reflow never opts excluded/invalid levels in, or strips ambiguous numbers.
+    if (!label || !input.title.trim() || !canRewrite) return keep(invalidSource ? 'unresolved' : 'none', 'preserve')
+    if (detected && !input.extra.length && input.validation.status === 'VALID' &&
+        (options.adaptiveDocumentStyle || detected.raw.trimEnd() === writeLabel)) {
+      return keep(resolvePassiveOwnership(detected, previous))
+    }
+    if (withNumber === heading.raw) return keep(resolvePassiveOwnership(detected, previous))
+    return { ...base, ownership: detected ? 'adopted' : 'inkchapter',
+      action: detected ? 'update' : 'write', after: withNumber }
+  }
+
   if (options.continuity) {
     // Ambiguity and historical errors require a reviewed repair, even when an
     // old ownership record claims the line or a setting used to allow replace.
     if (label === '' || input.extra.length || !heading.text.trim() ||
-      options.historicalGaps?.has(sourceText) || options.historicalGapLines?.has(heading.line)) {
+      options.historicalGaps?.has(sourceText)) {
       return keep('none', 'preserve')
     }
     if (detected && (!continued || input.validation.status === 'VALID')) {

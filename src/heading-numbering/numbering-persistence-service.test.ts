@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import type { PluginSettings } from '@typora-community-plugin/core'
 import type { InkChapterSettings } from '../settings/settings-model'
 import type { HeadingNumberingSettings } from './heading-types'
-import { getPresetLevels } from './presets'
+import { getPresetLevels, PRESET_LIST } from './presets'
 import {
   NumberingPersistenceService,
   computeHeadingStructureSignature,
@@ -826,7 +826,7 @@ describe('R08 — number persistence runtime service', () => {
     expect(h.writes).toEqual([])
   })
 
-  it('does not repair historical gaps or mistakes on edit or save, even after re-enabling', () => {
+  it('preserves historical errors on ordinary edits and corrects them on full resume', () => {
     const previous = '# Title\n## 1. First\n## Missing\n## 9. Wrong'
     const heading = { enabled: true }
     const h = createHarness(previous, { heading })
@@ -836,7 +836,7 @@ describe('R08 — number persistence runtime service', () => {
     heading.enabled = false; h.service.refreshEditor()
     h.setMarkdown(h.markdown().replace('1. First','7. First')); h.fireEdit(); h.fireSave()
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
-    expect(h.markdown()).toBe(previous.replace('1. First','7. First') + '\n## 4. New')
+    expect(h.markdown()).toBe('# Title\n## 1. First\n## 2. Missing\n## 3. Wrong\n## 4. New')
   })
 
   it.each([true, false])('resumes numbering surviving chapters and incomplete deeper levels with visibility %s', visible => {
@@ -942,7 +942,7 @@ describe('R08 — number persistence runtime service', () => {
     }
   })
 
-  it('preserves manually removed or edited prefixes, duplicate rows and old mismatches on resume', () => {
+  it('corrects recognizable edited, missing and duplicate heading numbers on resume', () => {
     const heading = { enabled: true }
     const h = createHarness('# Book\n## 1. Removed\n## 2. Edited\n## 3. Duplicate\n## 3. Duplicate\n## 5. Stripped\n## 9. Wrong\n## 7. Survives', { heading })
     h.service.bindEditor()
@@ -951,7 +951,7 @@ describe('R08 — number persistence runtime service', () => {
     h.setMarkdown(paused); h.fireSave(); vi.advanceTimersByTime(600)
     expect(h.writes).toEqual([])
     heading.enabled = true; h.service.refreshEditor(); h.fireSave(); vi.advanceTimersByTime(600)
-    expect(h.writes).toEqual([paused.replace('7. Survives', '5. Survives')])
+    expect(h.writes).toEqual(['# Book\n## 1. Edited\n## 2. Duplicate\n## 3. Stripped\n## 4. Wrong\n## 5. Survives'])
   })
 
   it.each(['document', 'history', 'rules'])('does not reuse paused numbering proof across a change of %s', change => {
@@ -966,6 +966,69 @@ describe('R08 — number persistence runtime service', () => {
     else heading.maxDepth = 5
     heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(600); h.fireSave()
     expect(h.writes).toEqual([])
+  })
+
+  it.each(PRESET_LIST.flatMap(({ key }) => (['h1', 'h2'] as const).map(start => ({ key, start }))))(
+    'refreshes $key from $start once, retaining all heading text and markup', ({ key, start }) => {
+      const heading = { enabled: false, preset: key, levels: getPresetLevels(key), numberingStart: start }
+      const initial = '# Book\n## Alpha\n### Bravo\n#### Charlie\n##### Delta\n###### Echo\n\n3.14 is pi\n'
+      const h = createHarness(initial, { heading })
+      h.service.bindEditor()
+      expect(h.service.refreshNumbering().status).toBe('APPLIED')
+      expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+      expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+      expect(h.writes).toHaveLength(1)
+      expect(h.markdown().split('\n').map(line => line.split(' ').at(-1))).toEqual(initial.split('\n').map(line => line.split(' ').at(-1)))
+      expect(heading.enabled).toBe(false)
+    })
+
+  it('refreshes gaps, repeated labels and wrong parents in one reversible edit, without inventing a level', () => {
+    const tail = '\r\n\r\n1.1 unknown\r\n\r\n~~~md\r\n## 3. Literal\r\n~~~\r\n'
+    const h = createHarness('# Book\r\n## 9. [Alpha](#a)\r\n#### Gap\r\n### 8.1 $x$\r\n### 8.1 **Test**\r\n## Last' + tail,
+      { heading: { enabled: false } })
+    h.service.bindEditor()
+    expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    expect(h.writes).toEqual(['# Book\r\n## 1. [Alpha](#a)\r\n#### Gap\r\n### 1.1 $x$\r\n### 1.2 **Test**\r\n## 2. Last' + tail])
+    expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+    expect(h.writes).toHaveLength(1)
+  })
+
+  it.each(['', '# Book', '# Book\n## 1. Done', '3.14 data\n\n~~~\n## Test\n~~~'])('does not write a clean or empty buffer %s', source => {
+    const h = createHarness(source, { heading: { enabled: false } })
+    h.service.bindEditor()
+    expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+    expect(h.writes).toEqual([])
+  })
+
+  it('respects undo until an explicit refresh and does not write when hidden', () => {
+    const initial = '# Book\n## Chapter\n### Body'
+    const history = { generation: 1, index: -1, commandStack: [] as object[] }
+    const heading = { enabled: true, headingNumberingVisible: true }
+    const h = createHarness(initial, { history, heading })
+    h.service.bindEditor()
+    expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    expect(history.index).toBe(0)
+    history.index = -1; h.setMarkdown(initial); h.fireEdit(); vi.advanceTimersByTime(800); h.fireSave()
+    expect(h.writes).toHaveLength(1)
+    heading.headingNumberingVisible = false; h.service.refreshEditor()
+    expect(h.service.refreshNumbering().status).toBe('SKIPPED')
+    expect(h.markdown()).toBe(initial)
+    heading.headingNumberingVisible = true; h.service.refreshEditor()
+    expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    vi.advanceTimersByTime(800)
+    expect(h.writes).toEqual(['# Book\n## 1. Chapter\n### 1.1 Body', h.writes[0]])
+  })
+
+  it('keeps automatic maintenance off when explicitly refreshing a demoted heading', () => {
+    const heading = { enabled: false }
+    const h = createHarness('# Book\n\n## First\n\n### B\n\n### C\n\n1.1 Unknown\n', { heading })
+    h.service.bindEditor()
+    h.service.refreshNumbering()
+    h.setMarkdown(h.markdown().replace('### 1.1 B', '1.1 B')); h.fireEdit(); vi.advanceTimersByTime(800)
+    expect(h.writes).toHaveLength(1)
+    h.service.refreshNumbering()
+    expect(h.markdown()).toBe('# Book\n\n## 1. First\n\nB\n\n### 1.1 C\n\n1.1 Unknown\n')
+    expect(heading.enabled).toBe(false)
   })
 
   it('auto-edit sync ignores body-only typing', () => {

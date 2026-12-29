@@ -345,7 +345,6 @@ export class NumberingPersistenceService {
   private continuity(markdown: string) {
     const baseline = this.baseline?.current() ? this.baseline : undefined
     const previous = baseline?.plan
-    if (baseline?.resuming && previous) return this.resumeContinuity(previous, markdown)
     const continuity = new Set<string>(), historicalGaps = new Set<string>()
     const seen = new Set<string>(), ambiguous = new Set<string>()
     const rows = parseMarkdownHeadings(markdown).headings
@@ -368,42 +367,18 @@ export class NumberingPersistenceService {
     return { continuity, historicalGaps }
   }
 
-  private resumeContinuity(previous: HeadingNumberPersistencePlan, markdown: string) {
-    const rows = parseMarkdownHeadings(markdown).headings
-    const live = rows.length === previous.headings.length && rows.every((row, i) => row.raw === previous.headings[i].before)
-      ? previous.headings : this.planCurrent(markdown)?.headings ?? []
-    const headingText = (row: string) => row.replace(/^ {0,3}#{1,6}[ \t]+/, '')
-    const uniqueByText = (rows: readonly HeadingNumberPersistencePlan['headings'][number][]) => {
-      const index = new Map<string, typeof rows[number] | null>()
-      for (const row of rows) {
-        const text = headingText(row.before)
-        index.set(text, index.has(text) ? null : row)
-      }
-      return index
+  private changedLevels(previous: HeadingNumberPersistencePlan, markdown: string) {
+    const prior = new Map<string, number>()
+    for (const row of previous.headings) {
+      const text = row.before.replace(/^ {0,3}#{1,6}[ \t]+/, '')
+      prior.set(text, prior.has(text) ? 0 : row.level)
     }
-    const prior = uniqueByText(previous.headings), current = uniqueByText(live)
-    const priorByIdentity = new Map(previous.headings.map(row => [row.identity, row]))
-    const deepestNumberedLevel = [...previous.headings, ...live].reduce((max, row) => row.detected ? Math.max(max, row.level) : max, 0)
-    const continuity = new Set<string>(), historicalGapLines = new Set<number>()
-    const changedLevelLines = new Set<number>()
-    for (const row of live) {
-      const text = headingText(row.before)
-      const before = prior.get(text)
-      // A level change alters the ATX marker. Match the complete numbered
-      // text on both sides, and never choose between duplicate candidates.
-      if (before?.detected && before.validation.status === 'VALID' && current.get(text) === row) {
-        continuity.add(text)
-        if (before.level !== row.level) changedLevelLines.add(row.line)
-      }
-      const historical = priorByIdentity.get(row.identity)
-      // Only a matching pre-pause heading can be an existing gap or have
-      // lost its prefix. New headings use the complete current numbering plan.
-      if (!row.detected && deepestNumberedLevel && historical &&
-        (historical.detected || row.level <= deepestNumberedLevel)) {
-        historicalGapLines.add(row.line)
-      }
+    const lines = new Set<number>()
+    for (const row of parseMarkdownHeadings(markdown).headings) {
+      const level = prior.get(row.text)
+      if (level && row.level !== level) lines.add(row.line)
     }
-    return { continuity, historicalGapLines, changedLevelLines }
+    return lines
   }
 
   private remember(markdown: string) {
@@ -796,6 +771,10 @@ export class NumberingPersistenceService {
     return result
   }
 
+  refreshNumbering(): NumberingSyncResult {
+    return this.runSync('refresh-headings', 'source', 'adaptive')
+  }
+
   repairAll(): NumberingSyncResult {
     return this.runSync('reviewed-repair', 'source', 'adaptive')
   }
@@ -1124,6 +1103,8 @@ export class NumberingPersistenceService {
     options?: { markdown?: string; write?: boolean; reviewed?: readonly HeadingNumberPatch[] },
   ): NumberingSyncResult {
     if (this.writing) return this.skipped(reason, 'WRITE_IN_PROGRESS', '正在写入编号，已跳过')
+    const refresh = reason === 'refresh-headings'
+    const active = this.captureSession()
     const inputSource = this.deps.getMarkdown()
     const markdown = options?.markdown ?? inputSource
     if (markdown == null) return this.skipped(reason, 'NO_MARKDOWN', '无法读取当前文档')
@@ -1148,23 +1129,23 @@ export class NumberingPersistenceService {
     if (AUTOMATIC_SYNC_REASONS.has(reason) && !headingNumberingState(original).canAutoMaintain) {
       return this.skipped(reason, 'NUMBERING_DISABLED', '自动维护已暂停，源码编号保持不变')
     }
+    const full = refresh || (automatic && this.baseline?.resuming === true)
     const automaticCurrent = () => {
-      if (!automatic) return true
+      if (!automatic && !refresh) return true
       const now = this.deps.getHeadingSettings()
-      return this.live && this.baseline?.current() && headingNumberingState(now).canAutoMaintain && maintenanceEpoch === this.maintenanceEpoch &&
+      return this.live && this.baseline?.current() && (refresh
+        ? headingNumberingState(now).canRefreshNumbering : headingNumberingState(now).canAutoMaintain) && maintenanceEpoch === this.maintenanceEpoch &&
         writeRevision !== null && writeRevision === this.deps.automaticWriteRevision?.() &&
         automaticHeadingRules(now) === automaticHeadingRules(original) &&
-        !(this.baseline.resuming && this.editorHasFocus()) &&
-        this.permitsMaintenance(this.getSettings()) &&
+        (refresh || (!(this.baseline.resuming && this.editorHasFocus()) && this.permitsMaintenance(this.getSettings()))) &&
         (typeof document === 'undefined' || !document.body.classList.contains('typora-sourceview-on'))
     }
-    const headingSettings = reason === 'reviewed-repair' ? { ...original, enabled: true } : original
+    const headingSettings = refresh || reason === 'reviewed-repair' ? { ...original, enabled: true } : original
     if (headingSettings.enabled !== true) {
       return this.skipped(reason, 'NUMBERING_DISABLED', '标题编号已关闭，源码编号保持不变')
     }
     const overrides = this.deps.getSourceOverrideEntries()
     const documentKey = this.deps.getDocumentKey()
-    const active = this.captureSession()
     if (automatic && (!active() || this.isUndone(markdown))) return this.skipped(reason, 'STALE_OR_UNDONE', '文档已变化或已撤销')
     if (!automaticCurrent()) return this.skipped(reason, 'STALE_POLICY', '自动维护状态已变化')
     const reviewed = options?.reviewed
@@ -1174,7 +1155,8 @@ export class NumberingPersistenceService {
       policy: automatic ? 'adaptive' : policyOverride ?? settings.existingNumberPolicy,
       writtenAlphabeticRows: this.writtenAlphabeticRows,
       ownership: automatic ? undefined : getDocumentOwnership(this.getConfig(), documentKey),
-      ...(automatic ? this.continuity(markdown) : {}),
+      ...(full && this.baseline ? { reconcileAll: true, changedLevelLines: this.changedLevels(this.baseline.plan, markdown) }
+        : automatic ? this.continuity(markdown) : {}),
       overrideEntries: overrides.entries,
       counterPolicy: overrides.counterPolicy,
       // R58 — automatic save/edit sync (default adaptive) diagnoses a user's
@@ -1184,7 +1166,7 @@ export class NumberingPersistenceService {
       // fill still follows the document grammar even though it uses 'preserve'.
       adaptiveDocumentStyle: policyOverride !== 'adopt' && this.deps.shouldUseAdaptiveDocumentStyle?.() === true,
     })
-    const demoted = automatic && markdown === inputSource ? this.demotedPrefixes(markdown) : undefined
+    const demoted = (automatic || refresh) && markdown === inputSource ? this.demotedPrefixes(markdown) : undefined
     const sourceLines = demoted?.size ? markdown.split(/\r\n|\r|\n/) : []
     const plan = demoted?.size ? {
       ...headingPlan,
@@ -1203,7 +1185,7 @@ export class NumberingPersistenceService {
     const current = this.captureSession()
     const commitOwnership = (verifiedMarkdown: string) => {
       if (current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
-        if (!automatic) this.persistOwnership(documentKey, plan)
+        if (!automatic && !refresh) this.persistOwnership(documentKey, plan)
         if (this.live && inputSource != null && verifiedMarkdown === plan.nextMarkdown) {
           this.rememberWrittenPrefixes(headingPlan, inputSource, verifiedMarkdown)
         }
@@ -1214,7 +1196,7 @@ export class NumberingPersistenceService {
       return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
     }
     if (!plan.changed) {
-      if (automatic && this.baseline?.current()) {
+      if ((automatic || refresh) && this.baseline?.current()) {
         this.baseline.plan = plan
         this.baseline.resuming = false
       }
@@ -1250,7 +1232,7 @@ export class NumberingPersistenceService {
     }
     const record = policyOverride === 'adopt' ? this.trackOwnership(markdown, plan.nextMarkdown) : undefined
     if (!active() || markdown !== this.deps.getMarkdown() || !automaticCurrent()) return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
-    const caret = automatic ? captureHeadingCaret() : undefined
+    const caret = automatic || refresh ? captureHeadingCaret() : undefined
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (written && caret && active()) {
       if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
