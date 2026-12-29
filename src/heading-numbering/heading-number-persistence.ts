@@ -612,7 +612,7 @@ function decideHeadingAction(input: DecideInput): PlannedHeadingNumber {
     return keep(invalidSource ? 'unresolved' : resolvePassiveOwnership(detected, previous))
   }
 
-  if (input.gap) {
+  if (input.gap || (!label && (options.continuity || options.reconcileAll))) {
     // Being valid in the previous outline permits renumbering, not deletion.
     // Only a verified write or an explicit ownership record permits removal.
     const originalTitle = options.writtenTitles?.get(sourceText)

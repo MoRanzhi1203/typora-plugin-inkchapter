@@ -517,13 +517,15 @@ export class SourceSession {
               emitRuntimeAudit('SOURCE_DISK_CONFLICT', { action: 'save', decision: 'REFUSE_OWNERSHIP' })
               return
             }
-            if (!applied || !this.isCurrent(saved) || this.composing || this.isSourceWriteBlocked()) return
+            if (!this.isCurrent(saved) || this.composing || this.isSourceWriteBlocked()) return
             // A disabled/replaced module may not acquire ownership from its old save.
             if ((headingApplied && this.host.headings?.() !== numbering) ||
                 (objectApplied && this.host.objects?.() !== objects)) return
             for (const commit of commits) commit(next)
             if (headingApplied) numbering?.markCommitted(next)
             if (objectApplied) objects?.markCommitted(next)
+            if (numbering && this.host.headings?.() === numbering) numbering.recordVerifiedSave?.(next)
+            if (!applied) return
             this.host.diagnostics?.('COMBINED_SAVE_VERIFIED')
           }
           if (applied && status === 'DISK_UNCONFIRMED' && sameDocument() && this.isCurrent(saved)) this.tasks.warning('墨章：编号已写入编辑器，尚未确认磁盘内容，请检查保存状态。')

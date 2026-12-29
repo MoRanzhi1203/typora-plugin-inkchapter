@@ -62,6 +62,7 @@ function createHarness(
   const switchListeners: Array<() => void> = []
 
   const deps: NumberingPersistenceDeps = {
+    prefixStorage: () => localStorage,
     settings,
     automaticWriteRevision: options.automaticWriteRevision,
     editorRevision: options.editorRevision,
@@ -799,6 +800,155 @@ describe('R08 — number persistence runtime service', () => {
       .replace('### b', '### 1.1 b')
       .replace('### 1.1 c', '### 1.2 c')
       .replace('### 1.2 legal sibling', '### 1.3 legal sibling')])
+  })
+
+  const levels = [0, 1, 2, 3, 4, 5, 6]
+  const levelChanges = levels.flatMap(from => levels.filter(to => to !== from).map(to => ({ from, to })))
+  const marker = (level: number) => level ? '#'.repeat(level) + ' ' : ''
+  const protectedTail = [
+    '3.14 是圆周率的近似值。', '1.1 GB 是数据大小。', '2026 年记录。', '1.1 来源不明的数字正文。',
+    '1. 用户创建的有序列表\n2. 第二个列表项\n   - 子项', '> ## 1. 引用', '~~~markdown\n## 1. Fence\n~~~',
+    '`1. code`', '$$\n1. x\n$$', '| x |\n| --- |\n| 1. row |', '![1. Illustration](x.png)',
+    '<div>\n## 1. Literal\n</div>',
+  ].join('\n\n')
+
+  it.each(levelChanges)('coordinates level $from → $to across roots, ancestry, permissions and provenance', ({ from, to }) => {
+    for (const numberingStart of ['h1', 'h2'] as const) {
+      const root = numberingStart === 'h1' ? 1 : 2
+      for (const gap of to > root ? [false, true] : [false]) {
+        // A paragraph, excluded H1 or orphan cannot originate a generated number.
+        const depth = gap ? to - 2 : Math.max(from, to) - 1
+        const parents = levels.slice(1, depth + 1).map(n => marker(n) + 'Parent' + n)
+        const origins = from >= root && from <= depth + 1 ? ['managed', 'bare', 'unknown'] : ['bare', 'unknown']
+        for (const origin of origins) for (const mode of ['auto', 'paused', 'hidden', 'hidden-paused']) {
+          const heading = { enabled: true, headingNumberingVisible: true, numberingStart, s6Configured: true }
+          const title = (origin === 'unknown' ? '97. ' : '') + 'Target'
+          const initial = [...parents, marker(from) + title, '## Following', protectedTail].join('\n\n')
+          const h = createHarness(initial, { heading })
+          h.service.bindEditor()
+          if (origin === 'managed') h.service.refreshNumbering()
+          const before = h.markdown()
+          const line = before.split('\n').find(s => s.endsWith('Target'))!
+          const converted = before.replace(line, marker(to) + line.slice(marker(from).length))
+          const context = [numberingStart, from, to, gap, origin, mode].join('/')
+          heading.enabled = !mode.includes('paused')
+          heading.headingNumberingVisible = !mode.startsWith('hidden')
+          h.service.refreshEditor()
+          h.setMarkdown(converted); h.fireEdit(); vi.advanceTimersByTime(650); h.fireSave()
+          if (mode !== 'auto') {
+            expect(h.markdown(), context).toBe(converted)
+            if (!heading.headingNumberingVisible) expect(h.service.refreshNumbering().status).toBe('SKIPPED')
+          }
+          if (mode === 'hidden') {
+            heading.headingNumberingVisible = true
+            h.service.refreshEditor(); vi.advanceTimersByTime(650)
+          }
+          if (mode === 'auto' || mode === 'hidden') {
+            const digits = Array<string>(Math.max(0, to - root)).fill('1')
+            const ordinal = [...digits, to <= depth ? '2' : '1'].join('.') + (to === root ? '.' : '')
+            const prefix = gap || to < root ? (origin === 'unknown' ? '97. ' : '')
+              : origin === 'unknown' && mode === 'auto' ? '97. ' : ordinal + ' '
+            expect(h.markdown().split('\n').find(s => s.endsWith('Target')), context).toBe(marker(to) + prefix + 'Target')
+          }
+          expect(h.markdown().endsWith(protectedTail), context).toBe(true)
+          h.service.dispose()
+        }
+      }
+    }
+  })
+
+  it.each(['auto', 'resume', 'refresh'])('removes only a proved top-level ordinal after native conversion (%s)', mode => {
+    const heading = { enabled: true }
+    const h = createHarness('# Book\r\n\r\n## **Alpha**\r\n\r\n## Next\r\n\r\n' + protectedTail, { heading })
+    h.service.bindEditor(); h.service.refreshNumbering()
+    heading.enabled = mode === 'auto'; h.service.refreshEditor()
+    const changed = h.markdown().replace('## 1. **Alpha**', '1. **Alpha**')
+    h.setMarkdown(changed); h.fireEdit(); vi.advanceTimersByTime(700)
+    if (mode !== 'auto') expect(h.markdown()).toBe(changed)
+    if (mode === 'resume') { heading.enabled = true; h.service.refreshEditor(); vi.advanceTimersByTime(700) }
+    if (mode === 'refresh') expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    expect(h.markdown()).toBe('# Book\r\n\r\n**Alpha**\r\n\r\n## 1. Next\r\n\r\n' + protectedTail)
+    expect(h.service.refreshNumbering().status).toBe('UNCHANGED')
+    expect(heading.enabled).toBe(mode !== 'refresh')
+  })
+
+  it.each(['renamed', 'moved', 'edited number', 'duplicate', 'different file', 'different bytes', 'failed save'])(
+    'binds saved evidence to the actual document and version after %s', change => {
+      let data = ''
+      vi.stubGlobal('localStorage', { getItem: () => data || null, setItem: (_: string, v: string) => { data = v } })
+      try {
+        const h = createHarness('# Book\n\n## Target\n\n## Other\n\nTail')
+        h.service.bindEditor(); expect(h.service.refreshNumbering().status).toBe('APPLIED')
+        const source = h.markdown()
+        if (change !== 'failed save') {
+          h.service.recordVerifiedSave(source)
+          expect(data).not.toContain('Target')
+          expect(data).not.toContain('doc.md')
+          expect(data).toContain('positions')
+        }
+        h.service.dispose()
+        const opened = createHarness(source + (change === 'different bytes' ? '\n' : ''))
+        if (change === 'different file') opened.setFilePath('D:/vault/other.md')
+        opened.service.bindEditor()
+        const update = (value: string) => { opened.setMarkdown(value); opened.fireEdit(); vi.advanceTimersByTime(600) }
+        if (change === 'renamed') update(source.replace('Target', 'Renamed'))
+        if (change === 'moved') update(source.replace('## 1. Target\n\n## 2. Other', '## 2. Other\n\n## 1. Target'))
+        if (change === 'edited number') update(source.replace('1. Target', '7. Target'))
+        if (change === 'duplicate') update(source + '\n\n## 1. Target')
+        const before = opened.markdown()
+        const text = before.split('\n').find(l => /(?:Target|Renamed)$/.test(l))!.slice(3)
+        update(before.replace('## ' + text, text))
+        const expected = change === 'renamed' ? 'Renamed' : change === 'moved' ? 'Target' : text
+        expect(opened.markdown().split('\n')).toContain(expected)
+        opened.service.dispose()
+      } finally { vi.unstubAllGlobals() }
+    })
+
+  it.each(['1. Target\n2. Other', '1. Target\n   - nested', '> 1. Target', '1. Edited', '3.14 is pi'])(
+    'does not unwrap an unproved list or unrelated body after conversion to %s', value => {
+      const h = createHarness('# Book\n\n## Target\n\nTail')
+      h.service.bindEditor(); expect(h.service.refreshNumbering().status).toBe('APPLIED')
+      const next = h.markdown().replace('## 1. Target', value)
+      h.setMarkdown(next); h.fireEdit(); vi.advanceTimersByTime(600)
+      h.service.refreshNumbering(); h.fireSave()
+      expect(h.markdown()).toBe(next)
+    })
+
+  it('carries an explicitly adopted ordinal through native undo, redo and a second demotion', () => {
+    const history = { index: -1, generation: 1, commandStack: [] as object[] }
+    const source = '# Book\n\n## 1. Target\n\n## 2. Other'
+    const h = createHarness(source, { history })
+    h.service.bindEditor()
+    expect(h.service.adoptExistingNumbers().ok).toBe(true)
+    const paused = source.replace('## 1. Target', '1. Target')
+    const clean = '# Book\n\nTarget\n\n## 1. Other'
+    h.setMarkdown(paused); h.fireEdit(); vi.advanceTimersByTime(650)
+    expect(h.markdown()).toBe(clean)
+    history.index--; h.setMarkdown(paused); h.service.reconcileClearHistory()
+    history.index++; h.setMarkdown(clean); h.service.reconcileClearHistory()
+    history.index--; h.setMarkdown(paused); h.service.reconcileClearHistory()
+    expect(h.service.refreshNumbering().status).toBe('APPLIED')
+    expect(h.markdown()).toBe(clean)
+  })
+
+  it('restores an exact paused conversion for manual refresh after verified save and restart', () => {
+    let data: string | null = null
+    vi.stubGlobal('localStorage', { getItem: () => data, setItem: (_: string, v: string) => { data = v } })
+    try {
+      const heading = { enabled: true }
+      const h = createHarness('# Book\n\n## Target\n\n## Other', { heading })
+      h.service.bindEditor(); h.service.refreshNumbering()
+      heading.enabled = false; h.service.refreshEditor()
+      const pending = h.markdown().replace('## 1. Target', '1. Target')
+      h.setMarkdown(pending); h.service.recordVerifiedSave(pending); h.service.dispose()
+      const opened = createHarness(pending, { heading })
+      opened.service.bindEditor(); vi.advanceTimersByTime(650)
+      expect(opened.writes).toEqual([])
+      expect(opened.service.refreshNumbering().status).toBe('APPLIED')
+      expect(opened.markdown()).toBe('# Book\n\nTarget\n\n## 1. Other')
+      expect(opened.service.refreshNumbering().status).toBe('UNCHANGED')
+      expect(heading.enabled).toBe(false)
+    } finally { vi.unstubAllGlobals() }
   })
 
   it('clears a session-written heading prefix after conversion without changing body numbers', () => {

@@ -13,6 +13,8 @@
  */
 
 import { headingNumberingState } from './heading-numbering-state'
+import { loadPrefixHistory, savePrefixHistory, transferPrefixes } from './heading-prefix-history'
+import type { WrittenPrefixes } from './heading-prefix-history'
 import { onlyTableStyleChanged } from './document-properties'
 import { SourceHeadingView, captureHeadingCaret } from './source-heading-view'
 import { createHash } from 'crypto'
@@ -64,6 +66,7 @@ function isStandaloneParagraph(source: string): boolean {
 export const NUMBERING_PERSISTENCE_SETTINGS_KEY = 'numberingPersistence'
 
 export interface NumberingPersistenceDeps {
+  prefixStorage?: () => Pick<Storage, 'getItem' | 'setItem'>
   /** A handoff invalidates even timers which fire after control has returned. */
   automaticWriteRevision?: () => number | null
   /** Null while the editor has an unfinished composition or lost its binding. */
@@ -129,7 +132,7 @@ export interface NumberingPreviewHeading {
 const AUTO_SYNC_DEBOUNCE_MS = 400
 /** R58 — automatic triggers that must NOT overwrite a user-edited wrong number. */
 const automaticHeadingRules = (settings: HeadingNumberingSettings) =>
-  JSON.stringify([settings.numberingStart, settings.maxDepth, settings.levels])
+  JSON.stringify([settings.numberingStart, settings.maxDepth, settings.s6Configured, settings.levels])
 const AUTOMATIC_SYNC_REASONS = new Set(['auto-edit', 'save'])
 
 export class NumberingPersistenceService {
@@ -149,6 +152,7 @@ export class NumberingPersistenceService {
   private undoTarget?: {
     before: string; after: string; index: number; command: unknown
     generation: number; caret?: () => void; undone: boolean
+    previousPrefixes?: WrittenPrefixes; nextPrefixes?: WrittenPrefixes
   }
 
   /** The native source editor owns its buffer until Typora remounts #write. */
@@ -162,14 +166,38 @@ export class NumberingPersistenceService {
   private lastStructure?: string
   private maintenanceEpoch = 0
   private writtenRows?: { current: () => boolean; rows: Set<string> }
-  private writtenPrefixes?: { current: () => boolean; markdown: string; titles: ReadonlyMap<number, string> }
+  private writtenPrefixes?: WrittenPrefixes
+  private historyBound?: () => boolean
 
-  private rememberWrittenPrefixes(plan: HeadingNumberPersistencePlan, before: string, markdown: string) {
-    const written = new Map(plan.headings.filter(row => row.before !== row.after &&
-      (row.action === 'write' || row.action === 'update')).map(row => [row.line, row]))
-    if (before === markdown) return
+  private restoreSavedPrefixes(current: () => boolean) {
+    if (this.historyBound?.() || !this.deps.prefixStorage) return
+    const file = this.deps.getActiveFilePath?.(), markdown = this.deps.getMarkdown()
+    if (!file || !markdown) return
+    this.historyBound = current
+    try {
+      const saved = loadPrefixHistory(this.deps.prefixStorage(), file, markdown)
+      if (saved && current()) this.writtenPrefixes = { current, markdown, ...saved }
+    } catch { /* Unavailable profile storage never grants ownership. */ }
+  }
+
+  recordVerifiedSave(markdown: string) {
+    const file = this.deps.getActiveFilePath?.(), proof = this.writtenPrefixes
+    if (!this.live || !file || !this.deps.prefixStorage || this.deps.getMarkdown() !== markdown ||
+        !this.baseline?.current()) return
+    try {
+      const titles = proof?.current() ? transferPrefixes(proof, markdown) : new Map<number, string>()
+      savePrefixHistory(this.deps.prefixStorage(), file, markdown, titles, this.demotedPrefixes(markdown))
+    } catch { /* Profile quota must not interfere with the host save. */ }
+  }
+
+  private rememberWrittenPrefixes(plan: HeadingNumberPersistencePlan, before: string, markdown: string, adopted = false) {
+    if (before === markdown && !adopted) return
+    const written = new Map(plan.headings.filter(row =>
+      (row.before !== row.after && (row.action === 'write' || row.action === 'update')) ||
+      (adopted && row.ownership === 'adopted' && !row.extra.length)).map(row => [row.line, row]))
     const previous = this.writtenPrefixes
-    const continuity = previous?.current() && this.markerContinuity(previous.markdown, before)
+    const retained = previous?.current() && transferPrefixes(previous, before)
+    const unchanged = new Set(plan.headings.filter(h => h.before === h.after).map(h => h.line))
     const titles = new Map<number, string>()
     const headings = parseMarkdownHeadings(markdown).headings
     // A combined save can insert captions between headings. Transfer evidence
@@ -179,9 +207,8 @@ export class NumberingPersistenceService {
     for (const [position, heading] of headings.entries()) {
       const row = written.get(planned[position].line)
       const index = planned[position].line - 1
-      const priorTitle = previous?.titles.get(index)
-      if (!row && priorTitle && continuity && continuity.before[index] === heading.raw &&
-        continuity.after[index] === heading.raw && continuity.headingsAfter.has(index)) {
+      const priorTitle = retained && retained.get(index)
+      if (!row && priorTitle && unchanged.has(index + 1) && heading.text.length > priorTitle.length && heading.text.endsWith(priorTitle)) {
         titles.set(heading.line - 1, priorTitle)
       }
       if (!row || heading.raw !== row.after || !row.title.trim()) continue
@@ -238,18 +265,30 @@ export class NumberingPersistenceService {
   private demotedPrefixes(markdown: string) {
     const proof = this.writtenPrefixes
     const replacements = new Map<number, string>()
-    if (!proof?.current() || proof.markdown === markdown) return replacements
+    if (!proof?.current() || (proof.markdown === markdown && !proof.pending?.size)) return replacements
     const continuity = this.markerContinuity(proof.markdown, markdown)
     if (!continuity) return replacements
     const { before, after, headingsBefore, headingsAfter } = continuity
+    // Typora can still show a paragraph while its Markdown already parses as
+    // an ordered item. Only the exact line of a verified marker-only change
+    // may cross that boundary. Never unwrap an existing or multi-item list.
+    let blocks: Map<number, string> | undefined
     for (const [i, text] of after.entries()) {
-      if (text === before[i]) continue
-      const oldTitle = headingsBefore.get(i), newTitle = headingsAfter.get(i)
-      const title = proof.titles.get(i)
-      if (title && oldTitle === text && newTitle == null &&
+      const pending = text === before[i] ? proof.pending?.get(i) : undefined
+      const title = pending ?? (headingsBefore.get(i) === text ? proof.titles.get(i) : undefined)
+      if (title && !headingsAfter.has(i) &&
         !after[i - 1]?.trim() && !after[i + 1]?.trim() &&
-        isStandaloneParagraph(text) && isStandaloneParagraph(title)) {
-        replacements.set(i, title)
+        isStandaloneParagraph(title)) {
+        if (!blocks) {
+          blocks = new Map()
+          for (const node of fromMarkdown(markdown).children) {
+            if (!node.position || node.position.start.line !== node.position.end.line) continue
+            if (node.type === 'paragraph' || (node.type === 'list' && node.ordered && node.children.length === 1)) {
+              blocks.set(node.position.start.line - 1, node.type)
+            }
+          }
+        }
+        if (blocks.has(i)) replacements.set(i, title)
       }
     }
     return replacements
@@ -320,6 +359,7 @@ export class NumberingPersistenceService {
     }
     if (sourceView) { this.view.clear(); return }
     if (!previous?.current()) {
+      this.restoreSavedPrefixes(current)
       const plan = this.planCurrent()
       if (plan && current()) {
         // Opening or rebinding a draft establishes the comparison baseline only.
@@ -1240,7 +1280,7 @@ export class NumberingPersistenceService {
       if (current() && documentKey === this.deps.getDocumentKey() && verifiedMarkdown === this.deps.getMarkdown()) {
         if (!automatic && !refresh) this.persistOwnership(documentKey, plan)
         if (this.live && inputSource != null && (verifiedMarkdown === plan.nextMarkdown || options?.write === false)) {
-          this.rememberWrittenPrefixes(plan, inputSource, verifiedMarkdown)
+          this.rememberWrittenPrefixes(plan, inputSource, verifiedMarkdown, reason === 'command-adopt')
         }
       }
     }
@@ -1286,7 +1326,7 @@ export class NumberingPersistenceService {
     }
     const record = policyOverride === 'adopt' ? this.trackOwnership(markdown, plan.nextMarkdown) : undefined
     if (!active() || markdown !== this.deps.getMarkdown() || !automaticCurrent()) return this.skipped(reason, 'STALE_SOURCE', '文档或自动维护状态已变化')
-    const caret = automatic || refresh ? captureHeadingCaret() : undefined
+    const caret = automatic || refresh ? captureHeadingCaret(!!demoted?.size) : undefined
     const written = this.writeMarkdown(plan.nextMarkdown)
     if (written && caret && active()) {
       if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
@@ -1307,12 +1347,14 @@ export class NumberingPersistenceService {
     }
     this.lastFailure = null
 
+    const previousPrefixes = this.writtenPrefixes
     commitOwnership(plan.nextMarkdown)
     record?.()
     const history = this.deps.history?.()
     if (this.live && history && history.index >= 0) this.undoTarget = {
       before: sourceDigest(markdown), after: sourceDigest(plan.nextMarkdown), index: history.index, command: history.commandStack[history.index],
       generation: history.generation, caret, undone: false,
+      previousPrefixes, nextPrefixes: this.writtenPrefixes,
     }
     if (this.live && current()) this.rememberAlphabeticRows(plan)
     this.remember(plan.nextMarkdown)
@@ -1390,17 +1432,24 @@ export class NumberingPersistenceService {
 
   /** Native reload can bypass edit. Neither a matching string nor an index alone proves ownership. */
   reconcileClearHistory(): void {
-    if (this.writing || (!this.ownershipHistory && !this.undoTarget?.caret)) return
+    if (this.writing || (!this.ownershipHistory && !this.undoTarget)) return
     const cursor = this.deps.history?.()
     if (!cursor) return
     // Native redo of a numbered reload sometimes drops the selection entirely.
     // Only restore the caret for the same command, document and exact result.
     const target = this.undoTarget
-    if (target?.caret && target.command && cursor.generation === target.generation &&
+    if (target?.command && cursor.generation === target.generation &&
         cursor.commandStack[target.index] === target.command) {
       const replay = target.undone && cursor.index === target.index
+      const undo = !target.undone && cursor.index === target.index - 1
+      if (undo || replay) {
+        const text = this.deps.getMarkdown()
+        if (text != null && sourceDigest(text) === (undo ? target.before : target.after)) {
+          this.writtenPrefixes = undo ? target.previousPrefixes : target.nextPrefixes
+        }
+      }
       target.undone = cursor.index < target.index
-      if (replay) {
+      if (replay && target.caret) {
         const current = this.captureSession()
         if (this.caretFrame !== undefined) cancelAnimationFrame(this.caretFrame)
         this.caretFrame = requestAnimationFrame(() => {
@@ -1460,6 +1509,12 @@ export class NumberingPersistenceService {
         this.pendingStructure = false
         if (!force && !prior.changed && onlyTableStyleChanged(prior.nextMarkdown, markdown)) return
         const rows = parseMarkdownHeadings(markdown).headings
+        const proof = this.writtenPrefixes
+        if (proof?.current() && proof.markdown !== markdown && !this.isUndone(markdown) &&
+            (rows.length >= prior.headings.length || !this.demotedPrefixes(markdown).size)) {
+          const titles = transferPrefixes(proof, markdown)
+          this.writtenPrefixes = titles.size ? { current: proof.current, markdown, titles } : undefined
+        }
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => r.raw === prior.headings[i].before)) return
         if (!force && rows.length === prior.headings.length && rows.every((r,i) => {
           const old = prior.headings[i]

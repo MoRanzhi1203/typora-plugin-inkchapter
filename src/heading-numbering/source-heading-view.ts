@@ -3,13 +3,14 @@ import type { HeadingNumberPersistencePlan } from './heading-number-persistence'
 
 /** Restore a collapsed caret only if the native transaction remounted the same
  * heading and the exact non-prefix suffix still matches. Never focus a new tab. */
-export function captureHeadingCaret() {
+export function captureHeadingCaret(includeParagraph = false) {
   if (typeof document === 'undefined') return
+  const targets = includeParagraph ? selector + ', #write > p' : selector
   const selection = document.getSelection()
   const node = selection?.anchorNode
-  const heading = node?.parentElement?.closest(selector)
+  const heading = node?.parentElement?.closest(targets)
   if (!selection?.isCollapsed || !node || !heading || node.nodeType !== 3) return
-  const headings = Array.from(document.querySelectorAll(selector))
+  const headings = Array.from(document.querySelectorAll(targets))
   const index = headings.indexOf(heading), count = headings.length
   const tag = heading.tagName, title = heading.textContent ?? ''
   const prefix = document.createRange()
@@ -20,7 +21,7 @@ export function captureHeadingCaret() {
     if (!selection?.isCollapsed || !document.hasFocus() || document.body.classList.contains('typora-sourceview-on')) return
     if (selection.anchorNode?.isConnected && selection.anchorNode !== document.body && selection.anchorNode !== document.getElementById('write')) return
     if (document.activeElement?.closest('input, textarea, [role="dialog"]')) return
-    const live = document.querySelectorAll(selector), el = live[index]
+    const live = document.querySelectorAll(targets), el = live[index]
     if (live.length !== count || el?.tagName !== tag) return
     const next = el.textContent ?? ''
     let position = offset + next.length - title.length
