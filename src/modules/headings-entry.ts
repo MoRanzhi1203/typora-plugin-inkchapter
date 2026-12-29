@@ -2,6 +2,7 @@ import { DocumentPropertiesSession } from './document-properties-session'
 import { TypographyControl, isDocumentTitle } from '../heading-numbering/typography-control'
 import '../heading-numbering/layout-dialog.scss'
 import { reconcileNativeHeadings } from '../infrastructure/native-heading-history'
+import { headingNumberingState } from '../heading-numbering/heading-numbering-state'
 import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 import { saveHeadingSwitches } from '../heading-numbering/heading-numbering-scope-store'
 import { editor } from 'typora'
@@ -151,12 +152,14 @@ export const activate: PackageFeature = (host, scope) => {
   }
   const toolbar = bindOutlineMenu(document, 'numbering', {
     ready: boundDocument,
-    isNumberingEnabled: () => effective().config.enabled,
-    isNumberingVisible: () => effective().config.headingNumberingVisible !== false,
+    state: () => headingNumberingState(effective().config),
+    refreshNumbering: () => persistence.refreshNumbering(),
     toggleNumbering: () => toggle('enabled'),
     toggleNumberingVisibility: () => toggle('headingNumberingVisible'),
   })
   scope.own(toolbar.dispose)
+  scope.own(app.commands.register({ id: 'ranzhi.inkchapter:inkchapter.heading.renumber', title: '刷新标题编号',
+    scope: 'editor', callback: () => { if (current()) persistence.refreshNumbering() } }))
   scope.own(settings.onChange('headingNumberingScopes', () => {
     toolbar.refresh()
     persistence.refreshEditor()

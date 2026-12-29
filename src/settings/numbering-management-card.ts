@@ -1,7 +1,7 @@
 /**
  * R08 — 编号写入与同步（设置页卡片）。
  *
- * Heading maintenance and visibility are independent; object storage modes remain separate.
+ * Visibility gates heading maintenance. Object storage modes remain separate.
  * Visual language: the existing black/white/grey settings surface. No wizard.
  */
 
@@ -23,6 +23,7 @@ import type {
 export interface NumberingManagementCardDeps {
   container: HTMLElement
   persistence: NumberingPersistenceService
+  canRefresh?: boolean
   /** R10 — figure/table/code/formula caption source persistence. */
   objectPersistence?: ObjectNumberPersistenceService
   /** Re-render the whole settings tab after a settings change. */
@@ -99,21 +100,22 @@ export function renderNumberingManagementCard(deps: NumberingManagementCardDeps)
   conflictList.style.cssText = 'font-size:12px;color:#444;white-space:pre-wrap;line-height:1.6;'
   body.appendChild(conflictList)
 
-  addButton(actions, '将编号写入源码', () => {
+  const writeHeading = addButton(actions, '将编号写入源码', () => {
     const result = persistence.writeNumbersToSource()
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
-  addButton(actions, '补齐缺失编号', () => {
+  const fillHeading = addButton(actions, '补齐缺失编号', () => {
     const result = persistence.fillMissingNumbers()
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
-  addButton(actions, '修复全部标题编号', () => {
-    const result = persistence.repairAll()
+  const refreshHeading = addButton(actions, '刷新标题编号', () => {
+    const result = persistence.refreshNumbering()
     status.textContent = describeResult(result.status, result.detail)
     refresh()
   })
+  for (const button of [writeHeading, fillHeading, refreshHeading]) button.disabled = deps.canRefresh === false
   addButton(actions, '移除墨章管理的源码编号', () => {
     const result = persistence.removeManagedNumbers()
     status.textContent = describeResult(result.status, result.detail)
@@ -356,7 +358,7 @@ function addCheckbox(
   parent.appendChild(wrap)
 }
 
-function addButton(parent: HTMLElement, label: string, onClick: () => void): void {
+function addButton(parent: HTMLElement, label: string, onClick: () => void): HTMLButtonElement {
   const button = document.createElement('button')
   button.type = 'button'
   button.textContent = label
@@ -365,6 +367,7 @@ function addButton(parent: HTMLElement, label: string, onClick: () => void): voi
   button.addEventListener('mouseleave', () => { button.style.background = '#fff' })
   button.addEventListener('click', onClick)
   parent.appendChild(button)
+  return button
 }
 
 function renderPreview(

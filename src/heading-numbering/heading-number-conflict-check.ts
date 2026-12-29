@@ -73,6 +73,7 @@ export interface NumberingConflictReport {
 
 export interface NumberingConflictOptions {
   numberingEnabled: boolean
+  checkPausedGaps?: boolean
   storageMode: HeadingNumberStorageMode
   policy: string
   /**
@@ -195,7 +196,7 @@ export function checkNumberingConflicts(
       )
     }
 
-    if (options.numberingEnabled && label !== '' && options.storageMode === 'source' && !detected) {
+    if ((options.numberingEnabled || options.checkPausedGaps) && label !== '' && options.storageMode === 'source' && !detected) {
       // R239/R243 — a missing source number is only a DEFECT when the source
       // write actually failed (or when an independent strict source-number
       // rule—`writeState` omitted—explicitly demands it). A pending automatic
@@ -213,14 +214,14 @@ export function checkNumberingConflicts(
           'write',
         )
       } else if (
-        options.writeState === undefined
+        options.checkPausedGaps || options.writeState === undefined
         || !isPendingHeadingNumberWriteState(options.writeState)
       ) {
         add(
           NUMBERING_CONFLICT_CODES.numberMissing,
           'warning',
           heading,
-          `源码持久化已开启，但该标题缺少编号“${label}”`,
+          options.checkPausedGaps ? `标题缺少编号“${label}”，可刷新标题编号` : `源码持久化已开启，但该标题缺少编号“${label}”`,
           'write',
         )
       }

@@ -2565,7 +2565,15 @@ function fromCoverageRect(rect: CoverageRectSnapshot): HeadingRect {
   return makeHeadingRect({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom })
 }
 
+function headingReasonSignature(items: readonly HeadingReasonItem[]): string {
+  const ids = items.find(i => (i.headingDiagnosticIds?.length ?? 0) > 0)?.headingDiagnosticIds ?? []
+  return JSON.stringify([ids,
+    items.map(i => [i.kind ?? 'diagnostic', i.severity, i.diagnosticId, i.text, i.tooltip])])
+}
+
 interface HeadingPassiveMarkerRecord {
+  textRects: readonly HeadingRect[]
+  reasonSignature: string
   wrapper: HTMLElement
   severity: HeadingMarkerSeverity
   targetIdentity: string
@@ -7339,17 +7347,6 @@ export class DocumentUtilityOverlayHost {
     return this.headingVisualDirtyScope != null
   }
 
-  /**
-   * §4 — is the retained PASSIVE marker's LIVE anchor still equal to the geometry it
-   * was painted with (≤1px)? A plugin-owned epoch bump that did not move the heading
-   * must not force a re-measure / DOM rebuild.
-   */
-  private passiveHeadingLiveGeometryUnchanged(rec: HeadingPassiveMarkerRecord): boolean {
-    const el = rec.element
-    if (!el || !el.isConnected) return false
-    const live = this.measureHeadingAnchorLocal(el)
-    return live != null && !measureGeometryDrift(rec.anchorLocal, live).stale
-  }
 
   /** §7.1/§7.2 — a target key whose stable identity is a heading (`…::id:H4:idx:6`). */
   private isHeadingDiagnosticTargetKey(targetKey: string | null): boolean {
@@ -8407,12 +8404,11 @@ export class DocumentUtilityOverlayHost {
   private syncHeadingReasonChipItems(
     container: HTMLElement,
     items: readonly HeadingReasonItem[],
+    signature = headingReasonSignature(items),
   ): void {
     const headingDiagnosticIds = items.find(i => (i.headingDiagnosticIds?.length ?? 0) > 0)?.headingDiagnosticIds ?? []
     // A stable +N can hide different issues after a recheck. Retain focus and
     // the existing DOM, but refresh the full navigation scope in that case.
-    const signature = JSON.stringify([headingDiagnosticIds,
-      items.map(i => [i.kind ?? 'diagnostic', i.severity, i.diagnosticId, i.text, i.tooltip])])
     if (container.getAttribute('data-ink-reason-item-signature') === signature) return
     if (headingDiagnosticIds.length > 0) {
       container.setAttribute('data-ink-diagnostic-ids', JSON.stringify(headingDiagnosticIds))
@@ -8702,34 +8698,25 @@ export class DocumentUtilityOverlayHost {
         this.countersHeadingV512.headingMarkerTextOverlap++
       }
       const existing = this.headingPassiveMarkers.get(identity)
-      // ── Heading Reason Chip Stable Anchor V2 §7（ROOT_V2_D）—— SCOPED reconcile：
-      // 当本次 reconcile 由一次 diagnostic interaction 限定（dirty scope 非空）时，
-      // 非 dirty 且 layoutEpoch 未变的 heading **复用现有 DOM node 与几何**，绝不重建、
-      // 绝不 remeasure、绝不重算 chip placement。
-      if (existing != null && this.headingVisualDirtyScope != null
-        && !this.isHeadingVisualDirty(identity)) {
-        // ── Unified Geometry Transaction Closure §4（ROOT_V2_D）—— a PLUGIN-OWNED
-        // presentation write (marker layer / chip / the plugin's own projection) bumps
-        // the document layout epoch WITHOUT moving the heading's own geometry. The
-        // old `existing.measuredLayoutEpoch === epoch` guard therefore bypassed the
-        // skip on EVERY plugin write → a global heading re-measure
-        // (`PLUGIN_DOM_MUTATION_GLOBAL_HEADING_REFLOW_COUNT`, `NON_DIRTY_…`).
-        // The rebuild decision is driven by the MEASURED live geometry instead: a
-        // non-dirty target whose live anchor is unchanged is retained (no DOM
-        // rebuild), and only its epoch/generation token is refreshed to the value we
-        // just measured. A target that really moved is still rebuilt (correct).
-        const epochUnchanged = existing.measuredLayoutEpoch === epoch
-        if (epochUnchanged || this.passiveHeadingLiveGeometryUnchanged(existing)) {
-          if (!epochUnchanged) {
-            existing.measuredLayoutEpoch = epoch
-            existing.geometryGeneration = geometryGeneration
-          }
-          // intentionally NOT rebuilt by this scoped reconcile
+      const textLocal = fragments
+        .map(f => this.toDocumentLocal(makeHeadingRect({ left: f.left, top: f.top, right: f.right, bottom: f.bottom })))
+        .filter((r): r is HeadingRect => r != null && r.width > 0 && r.height > 0)
+      const reasonSignature = headingReasonSignature(g.reasonItems)
+      // A prefix toggle or a new diagnosis can change the last text run or
+      // badge width without moving the block or changing the layout epoch.
+      if (existing && this.headingVisualDirtyScope != null && !this.isHeadingVisualDirty(identity)) {
+        if (existing.element === g.el && existing.wrapper.parentElement === layer
+          && existing.reasonSignature === reasonSignature && existing.severity === severity
+          && !isPassiveMarkerDrift(existing.anchorLocal, anchorLocal)
+          && !isPassiveMarkerDrift(existing.contentLocal, contentLocal)
+          && existing.textRects.length === textLocal.length
+          && textLocal.every((r, i) => !isPassiveMarkerDrift(existing.textRects[i], r))) {
+          existing.measuredLayoutEpoch = epoch
+          existing.geometryGeneration = geometryGeneration
           existing.rebuiltThisPass = false
           existing.liveGeometryChangedThisPass = false
           continue
         }
-        // the scoped skip did NOT apply → the LIVE geometry really changed
         existing.liveGeometryChangedThisPass = true
       }
       // ── V5.12-R9 §7/§13 — heading typography/height as observed BEFORE our
@@ -8801,9 +8788,6 @@ export class DocumentUtilityOverlayHost {
       // explicitly forbidden), and any legacy instance is removed here.
       if (rail) { try { rail.remove() } catch { /* noop */ } }
       if (icon) { try { icon.remove() } catch { /* noop */ } }
-      const textLocal = fragments
-        .map(f => this.toDocumentLocal(makeHeadingRect({ left: f.left, top: f.top, right: f.right, bottom: f.bottom })))
-        .filter((r): r is HeadingRect => r != null && r.width > 0 && r.height > 0)
       // A heading whose text fragments cannot be measured (no layout backend) still
       // gets its text-tight surface from the CONTENT box — never a gutter fallback
       // and never the full heading block.
@@ -9116,7 +9100,7 @@ export class DocumentUtilityOverlayHost {
           }
           // V5.14-R8 R4 — ONE pill per diagnostic; EVERY label of this heading is
           // kept (never merged into a single highest-severity label).
-          this.syncHeadingReasonChipItems(chip, g.reasonItems)
+          this.syncHeadingReasonChipItems(chip, g.reasonItems, reasonSignature)
           // The primary (highest-severity) label drives the tooltip + audits.
           const primaryReasonText = g.reasonText ?? g.reasonItems[0].text
           chip.setAttribute('title', primaryReasonText)
@@ -9551,6 +9535,8 @@ export class DocumentUtilityOverlayHost {
         this.headingContentFingerprints.set(identity, contentFingerprint)
       }
       const record: HeadingPassiveMarkerRecord = {
+        textRects: textLocal,
+        reasonSignature,
         wrapper,
         severity,
         targetIdentity: g.resolverSource,

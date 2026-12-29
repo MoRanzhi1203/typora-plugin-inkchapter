@@ -103,6 +103,24 @@ function numberingDiagnostics(overrides: Partial<DocumentDiagnosticsInput> = {})
 }
 
 describe('R09 — numbering diagnostics in the central panel', () => {
+  it.each([false, true])('suppresses only numbering diagnostics while hidden (maintenance %s)', enabled => {
+    const facts = { ...persistenceFacts(), enabled, settings: { ...settings(), enabled, headingNumberingVisible: false } }
+    const input = inputOf({ headingNumberPersistence: facts })
+    Object.assign(input.headings[1], { counted: true, displayCountedPath: [8] })
+    expect(numberingDiagnostics(input)).toEqual([])
+    expect(computeDocumentDiagnostics(input).diagnostics.map(d => d.code)).not.toContain('HEADING_NUMBER_SEQUENCE_INVALID')
+    input.headings[2].level = 5
+    input.markdown = MARKDOWN.replace('### 2.9', '##### 2.9')
+    expect(computeDocumentDiagnostics(input).diagnostics.map(d => d.code)).toContain('HEADING_LEVEL_GAP')
+  })
+
+  it('checks gaps, duplicates and wrong numbering in visible manual mode', () => {
+    const facts = { ...persistenceFacts(), enabled: false, settings: { ...settings(), enabled: false } }
+    const codes = numberingDiagnostics({ headingNumberPersistence: { ...facts, writeState: 'NOT_APPLICABLE' } }).map(d => d.code)
+    expect(codes).toEqual(expect.arrayContaining(['HEADING_NUMBER_MISSING', 'HEADING_DOUBLE_NUMBER_PREFIX', 'HEADING_NUMBER_MISMATCH']))
+    expect(codes).not.toContain('HEADING_MANUAL_NUMBER_PREFIX')
+  })
+
   it('publishes the three independent numbering problems with exact Lxx lines', () => {
     const diagnostics = numberingDiagnostics()
     const byCode = new Map(diagnostics.map(d => [d.code, d]))

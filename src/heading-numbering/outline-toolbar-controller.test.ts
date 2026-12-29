@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { headingNumberingState } from './heading-numbering-state'
 import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 
 const trigger = () => document.querySelector<HTMLButtonElement>('.inkchapter-outline-menu-trigger')
@@ -12,11 +13,12 @@ const row = (children = '', open = true) =>
   '<ul class="outline-children">' + children + '</ul></li>'
 const tree = () => row(row(row()) + row())
 const disposers: (() => void)[] = []
-const maintain = vi.fn(), show = vi.fn()
+const maintain = vi.fn(), show = vi.fn(), refresh = vi.fn()
 let enabled: boolean, visible: boolean
 const numbering = () => {
   const binding = bindOutlineMenu(document, 'numbering', {
-    ready: () => true, isNumberingEnabled: () => enabled, isNumberingVisible: () => visible,
+    ready: () => true, state: () => headingNumberingState({ enabled, headingNumberingVisible: visible }),
+    refreshNumbering: refresh,
     toggleNumbering: maintain, toggleNumberingVisibility: show,
   })
   disposers.push(binding.dispose)
@@ -40,7 +42,7 @@ const expanders = () => [...root().querySelectorAll<HTMLElement>('.outline-expan
 
 beforeEach(() => {
   enabled = false; visible = true
-  maintain.mockClear(); show.mockClear()
+  maintain.mockClear(); show.mockClear(); refresh.mockClear()
   document.body.innerHTML = '<style>.outline-item-wrapper:not(.outline-item-open) > .outline-children { display:none }</style>' +
     '<div id="typora-sidebar"><div class="info-panel-tab-wrapper"><div class="info-panel-tab active">大纲</div></div>' +
     '<div id="outline-content"></div><div id="native-item"></div></div><input>'
@@ -89,9 +91,14 @@ it.each([[false,false], [false,true], [true,false], [true,true]])('reads indepen
   const binding = numbering()
   trigger()!.click()
   enabled = a; visible = b; binding.refresh()
-  expect(items().map(el => el.getAttribute('aria-checked'))).toEqual([String(a), String(b)])
-  items()[0].click(); expect(maintain).toHaveBeenCalledTimes(1)
-  trigger()!.click(); items()[1].click(); expect(show).toHaveBeenCalledTimes(1)
+  expect(items().map(el => el.getAttribute('aria-checked'))).toEqual([String(b), String(a), null])
+  expect(items().map(el => el.getAttribute('aria-disabled'))).toEqual([null, b ? null : 'true', b ? null : 'true'])
+  items()[1].click(); expect(maintain).toHaveBeenCalledTimes(Number(b))
+  if (b) trigger()!.click()
+  items()[2].dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  expect(refresh).toHaveBeenCalledTimes(Number(b))
+  if (b) trigger()!.click()
+  items()[0].click(); expect(show).toHaveBeenCalledTimes(1)
 })
 
 it('uses native readback for single and bulk changes, rebuilds, mode and document changes', async () => {
@@ -122,7 +129,7 @@ it('releases menu handlers across 20 feature transitions and leaves native UI in
     for (let i = 0; i < 20; i++) {
       const number = numbering(), fold = folding()
       expect(document.querySelectorAll('[data-inkchapter-outline-actions]')).toHaveLength(1)
-      trigger()!.click(); expect(labels()).toEqual(['自动维护标题编号', '显示标题编号', '折叠所有标题'])
+      trigger()!.click(); expect(labels()).toEqual(['显示标题编号', '自动维护标题编号', '刷新标题编号', '折叠所有标题'])
       expect(document.querySelectorAll('[role=separator]')).toHaveLength(1)
       const stale = items()[0]
       number.dispose(); stale.click()

@@ -20,6 +20,7 @@ import {
   type HeadingNumberPersistenceFacts,
   type PlannedHeadingNumber,
 } from '../heading-numbering/heading-number-persistence'
+import { headingNumberingState } from '../heading-numbering/heading-numbering-state'
 import { scanHeadingNumber } from '../heading-numbering/heading-number-source-scanner'
 import {
   NUMBERING_CONFLICT_CODES,
@@ -101,7 +102,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   facts: HeadingNumberPersistenceFacts
 }): HeadingNumberDiagnosticFact[] {
   const { markdown, headings, facts } = input
-  if (!facts?.settings) return []
+  if (!facts?.settings || !headingNumberingState(facts.settings).canRunNumberingDiagnostics) return []
 
   // Detection evaluates the selected numbering rules even when writes are paused.
   const diagnosticSettings = { ...facts.settings, enabled: true }
@@ -116,6 +117,7 @@ export function computeHeadingNumberDiagnosticFacts(input: {
   })
   const report = checkNumberingConflicts(plan, {
     numberingEnabled: facts.enabled,
+    checkPausedGaps: !facts.enabled,
     storageMode: facts.storageMode,
     policy: facts.policy,
     // R239/R243 — propagate the real write state so a pending authorised write

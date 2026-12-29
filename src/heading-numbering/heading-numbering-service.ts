@@ -76,6 +76,7 @@ import { changeHeadingOverrides } from './heading-override-resolution'
 import { HeadingOverrideStore } from './heading-override-store'
 import { OutlineNumberingController } from './outline-numbering-controller'
 import type { OutlineDiagnosticTargetInput } from '../document-utilities/document-diagnostic-outline-projection-v514-r2'
+import { headingNumberingState } from './heading-numbering-state'
 import { bindOutlineMenu } from '../infrastructure/outline-toolbar-controller'
 import { registerOutlineClickForensic } from './outline-click-forensic'
 import * as logger from '../core/logger'
@@ -3196,23 +3197,23 @@ export class HeadingNumberingService {
     this.notifySettingsListeners()
   }
 
-  bindOutlineNumbering(ready: () => boolean): void {
+  bindOutlineNumbering(ready: () => boolean, refreshNumbering: () => void): void {
     this.outlineToolbar ??= bindOutlineMenu(document, 'numbering', {
       ready: () => !this.disposed && ready() && !!this.toolbarDocumentKey &&
         this.toolbarDocumentKey === this.getDocumentKey() && !this.ctx.getDocumentBinding?.().mismatch,
-      isNumberingEnabled: () => this.s.enabled,
-      isNumberingVisible: () => this.isHeadingNumberingVisible(),
+      state: () => headingNumberingState(this.s),
+      refreshNumbering,
       toggleNumbering: () => this.toggle(),
       toggleNumberingVisibility: () => this.toggleHeadingNumberingVisible(),
     })
   }
 
   toggle(): void {
-    this.changeHeadingSwitch('enabled', !this.s.enabled)
+    if (headingNumberingState(this.s).canShowNumbering) this.changeHeadingSwitch('enabled', !this.s.enabled)
   }
 
   isHeadingNumberingVisible(): boolean {
-    return this.s.headingNumberingVisible !== false
+    return headingNumberingState(this.s).canShowNumbering
   }
 
   setHeadingNumberingVisible(visible: boolean): void {

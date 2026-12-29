@@ -2712,7 +2712,8 @@ export default class extends Plugin<InkChapterSettings> {
       if (this.numberingService) {
         this.register(this.numberingService.onSettingsChanged(persistence.refreshEditor))
         this.register(this.numberingService.subscribeEffectiveHeadingLabels(persistence.refreshStructure))
-        this.numberingService.bindOutlineNumbering(() => !this.source.disposed && this.numberingPersistence === persistence)
+        this.numberingService.bindOutlineNumbering(() => !this.source.disposed && this.numberingPersistence === persistence,
+          () => persistence.refreshNumbering())
       }
       this.register(protectSourceHeadings(persistence, () => !this.source.composing && !this.source.disposed && !!boundNumberingFile(),
         source => {
@@ -5518,7 +5519,7 @@ export default class extends Plugin<InkChapterSettings> {
     // Toggle heading numbering
     this.registerCommand({
       id: 'inkchapter.heading.toggle',
-      title: '启用/关闭标题编号',
+      title: '自动维护标题编号',
       scope: 'global',
       callback: () => this.numberingService?.toggle(),
     })
@@ -5533,10 +5534,10 @@ export default class extends Plugin<InkChapterSettings> {
     // Renumber headings
     this.registerCommand({
       id: 'inkchapter.heading.renumber',
-      title: '重新编号标题',
+      title: '刷新标题编号',
       scope: 'global',
       callback: () => {
-        if (this.numberingPersistence) this.reportNumberingResult(this.numberingPersistence.repairAll())
+        this.numberingPersistence?.refreshNumbering()
       },
     })
 

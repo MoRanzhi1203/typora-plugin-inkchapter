@@ -32,7 +32,7 @@ export function readNativeOutlineFold(doc: Document) {
   const root = nativeOutlinePanel(doc)
   const live = root && branches(root)
   if (!live?.length) return
-  return { folded: live.every(branch => branch.folded), branches: live.length }
+  return { allFolded: live.every(branch => branch.folded), branches: live.length }
 }
 
 export function setNativeOutlineFold(doc: Document, folded: boolean, ready: () => boolean) {

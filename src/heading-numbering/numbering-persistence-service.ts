@@ -689,6 +689,8 @@ export class NumberingPersistenceService {
     const active = this.captureSession(), id = this.getDocumentKey()
     if (!id || !active() || this.writing || this.deps.getMarkdown() !== markdown) return null
     const facts = this.getDiagnosticsFacts()
+    if (command !== 'remove' && command !== 'clear-manual' &&
+        !headingNumberingState(facts.settings).canRefreshNumbering) return null
     const proofOf = (data: HeadingNumberPersistenceFacts) => sourceDigest(JSON.stringify([
       id, data.settings, data.storageMode, data.policy, data.syncTiming, data.adaptiveDocumentStyle,
       data.overrideEntries, data.counterPolicy, data.ownership, [...(data.writtenAlphabeticRows ?? [])],
@@ -711,7 +713,7 @@ export class NumberingPersistenceService {
       if (!remove && !repair && (!facts.enabled || facts.storageMode !== 'source' ||
           command === 'write' && facts.policy === 'detect-only')) return null
       plan = planHeadingNumberPersistence(markdown, repair ? { ...facts.settings, enabled: true } : facts.settings, {
-        mode: 'source', policy: repair ? 'adaptive' : command === 'fill' ? 'preserve' : facts.policy,
+        mode: 'source', reconcileAll: repair, policy: repair ? 'adaptive' : command === 'fill' ? 'preserve' : facts.policy,
         ownership: facts.ownership, overrideEntries: facts.overrideEntries, counterPolicy: facts.counterPolicy,
         ...(remove ? { removeManagedOnly: true } : { writtenAlphabeticRows: facts.writtenAlphabeticRows,
           adaptiveDocumentStyle: facts.adaptiveDocumentStyle, autoRepairMismatch: command !== 'write' }),
@@ -1126,6 +1128,9 @@ export class NumberingPersistenceService {
     const writeRevision = this.deps.automaticWriteRevision?.()
     const maintenanceEpoch = this.maintenanceEpoch
     const original = this.deps.getHeadingSettings()
+    if (!headingNumberingState(original).canRefreshNumbering) {
+      return this.skipped(reason, 'NUMBERING_HIDDEN', '显示标题编号后可刷新')
+    }
     if (AUTOMATIC_SYNC_REASONS.has(reason) && !headingNumberingState(original).canAutoMaintain) {
       return this.skipped(reason, 'NUMBERING_DISABLED', '自动维护已暂停，源码编号保持不变')
     }

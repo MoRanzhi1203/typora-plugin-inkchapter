@@ -99,6 +99,9 @@ it('rebases untouched controls on committed changes and applies drafts only to t
   const enabled = () => page.containerEl.querySelector<HTMLInputElement>('[aria-label="自动维护标题编号"]')!
   const apply = () => Array.from(page.containerEl.querySelectorAll('button')).find(el => el.textContent === '应用')!.click()
   visible().value = 'no'
+  visible().dispatchEvent(new Event('change'))
+  expect(enabled().disabled).toBe(true)
+  expect(enabled().checked).toBe(true)
   expect(headingScope(settings, id).config.headingNumberingVisible).toBe(true)
   const set = (target: string | null, changes: Parameters<typeof saveHeadingSwitches>[2]) =>
     settings.set('headingNumberingScopes', saveHeadingSwitches(readHeadingStore(settings), target, changes))
@@ -110,6 +113,7 @@ it('rebases untouched controls on committed changes and applies drafts only to t
   expect(headingScope(settings, id).config.headingNumberingVisible).toBe(false)
   set(null, { headingNumberingVisible: true })
   expect(visible().value).toBe('yes')
+  expect(enabled().disabled).toBe(false)
   visible().value = 'no'; apply()
   expect(headingScope(settings, id).config).toMatchObject({ enabled: false, headingNumberingVisible: false })
   expect(headingScope(settings, other).config).toMatchObject({ enabled: true, headingNumberingVisible: true })

@@ -31,6 +31,7 @@ import type { NumberingStart, StyleSlot } from '../heading-numbering/heading-str
 import { emitRuntimeAudit } from '../core/forensic-log-sink'
 import type { HeadingNumberingService } from '../heading-numbering/heading-numbering-service'
 import type { NumberingPersistenceService } from '../heading-numbering/numbering-persistence-service'
+import { headingNumberingState } from '../heading-numbering/heading-numbering-state'
 import { renderNumberingManagementCard } from './numbering-management-card'
 
 import { deepCloneSettings } from '../heading-numbering/heading-numbering-scope-store'
@@ -706,6 +707,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
           container: this.containerEl,
           persistence,
           objectPersistence: this.objectNumberPersistence,
+          canRefresh: headingNumberingState(s).canRefreshNumbering && this.numberingService.isHeadingNumberingVisible(),
           rerender: () => this.onshow(),
         })
       })
@@ -2083,7 +2085,9 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const enableCb = document.createElement('input')
     enableCb.type = 'checkbox'
     enableCb.checked = s.enabled
+    enableCb.disabled = !headingNumberingState(s).canShowNumbering
     enableCb.onclick = () => {
+      if (enableCb.disabled) return
       this.ensureDraft()
       this.headingDraft!.enabled = enableCb.checked
       this.rerender()
@@ -2095,7 +2099,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     const visibleCb = document.createElement('input')
     visibleCb.type = 'checkbox'
     visibleCb.checked = s.headingNumberingVisible !== false
-    visibleCb.title = '只控制正文、大纲和正文目录中的编号显示，不修改 Markdown 源码'
+    visibleCb.title = '隐藏编号时暂停自动维护、刷新和编号检测，保留已有编号与维护偏好'
     visibleCb.onclick = () => {
       this.ensureDraft()
       this.headingDraft!.headingNumberingVisible = visibleCb.checked
@@ -2103,6 +2107,7 @@ export class HeadingNumberingSettingTab extends SettingTab {
     }
     visibleLabel.appendChild(visibleCb)
     visibleLabel.appendChild(document.createTextNode(' 显示标题编号'))
+    checksRow.prepend(visibleLabel)
 
     const label = el('label', '', body)
     label.textContent = '编号起始层级 '

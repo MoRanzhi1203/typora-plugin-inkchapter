@@ -3,9 +3,9 @@ import './outline-toolbar.scss'
 
 export interface OutlineNumberingMenu {
   ready: () => boolean
-  isNumberingEnabled: () => boolean
+  state: () => { displayEnabled: boolean; autoMaintainEnabled: boolean; canRefreshNumbering: boolean }
+  refreshNumbering: () => void
   toggleNumbering: () => void
-  isNumberingVisible: () => boolean
   toggleNumberingVisibility: () => void
 }
 
@@ -25,7 +25,7 @@ export function bindOutlineMenu<K extends keyof Items>(doc: Document, kind: K, f
 }
 
 const ITEM = '.inkchapter-outline-menu-item'
-type MenuItem = { label: string; checked?: boolean; run: () => void }
+type MenuItem = { label: string; checked?: boolean; disabled?: boolean; run: () => void }
 
 class OutlineToolbarController {
   private features: Items = {}
@@ -64,21 +64,24 @@ class OutlineToolbarController {
   private groups(availabilityOnly = false): MenuItem[][] {
     const groups: MenuItem[][] = [], numbering = this.features.numbering, folding = this.features.folding
     if (numbering?.ready()) {
-      const change = (toggle: () => void) => {
-        if (this.features.numbering === numbering && numbering.ready()) toggle()
+      const state = numbering.state()
+      const run = (action: () => void, needsDisplay = true) => () => {
+        if (this.features.numbering === numbering && numbering.ready() &&
+            (!needsDisplay || numbering.state().canRefreshNumbering)) action()
       }
       groups.push([
-        { label: '自动维护标题编号', checked: numbering.isNumberingEnabled(), run: () => change(numbering.toggleNumbering) },
-        { label: '显示标题编号', checked: numbering.isNumberingVisible(), run: () => change(numbering.toggleNumberingVisibility) },
+        { label: '显示标题编号', checked: state.displayEnabled, run: run(numbering.toggleNumberingVisibility, false) },
+        { label: '自动维护标题编号', checked: state.autoMaintainEnabled, disabled: !state.displayEnabled, run: run(numbering.toggleNumbering) },
+        { label: '刷新标题编号', disabled: !state.canRefreshNumbering, run: run(numbering.refreshNumbering) },
       ])
     }
     if (availabilityOnly && groups.length) return groups
     const state = folding?.() && readNativeOutlineFold(this.doc)
     if (state && folding) {
       const ready = () => this.features.folding === folding && folding()
-      groups.push([{ label: state.folded ? '展开所有标题' : '折叠所有标题', run: () => {
+      groups.push([{ label: state.allFolded ? '展开所有标题' : '折叠所有标题', run: () => {
         const actual = ready() && readNativeOutlineFold(this.doc)
-        if (actual) setNativeOutlineFold(this.doc, !actual.folded, ready)
+        if (actual) setNativeOutlineFold(this.doc, !actual.allFolded, ready)
       } }])
     }
     return groups
@@ -138,7 +141,7 @@ class OutlineToolbarController {
 
   private render(groups: MenuItem[][]): void {
     const menu = this.menu!
-    const key = JSON.stringify(groups.map(group => group.map(({ label, checked }) => [label, checked])))
+    const key = JSON.stringify(groups.map(group => group.map(({ label, checked, disabled }) => [label, checked, disabled])))
     if (this.itemsKey === key) return
     this.itemsKey = key
     const previous = Array.from(menu.querySelectorAll(ITEM)).indexOf(this.doc.activeElement!)
@@ -155,12 +158,14 @@ class OutlineToolbarController {
         el.className = ITEM.slice(1)
         el.role = item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'
         el.tabIndex = -1
+        if (item.disabled) el.setAttribute('aria-disabled', 'true')
         if (item.checked !== undefined) el.setAttribute('aria-checked', String(item.checked))
         el.textContent = (item.checked === undefined ? '' : item.checked ? '✓ ' : '  ') + item.label
         const run = (event: Event) => {
           if (!this.menu?.contains(el)) return
           event.preventDefault()
           event.stopPropagation()
+          if (item.disabled) return
           this.close(true)
           item.run()
           this.refresh()

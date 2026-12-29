@@ -1,3 +1,4 @@
+import { headingNumberingState } from '../heading-numbering/heading-numbering-state'
 import { SettingTab } from '@typora-community-plugin/core'
 import type { PackageHost } from './package-host'
 import { PRESET_LIST, getPresetLevels } from '../heading-numbering/presets'
@@ -87,8 +88,12 @@ export class HeadingPage extends SettingTab {
     }
     const preview = document.createElement('div')
     preview.className = 'ic-heading-summary'
+    let refresh: HTMLButtonElement | undefined
     const showDraft = () => {
       const { preset, next } = draft()
+      const state = headingNumberingState(next)
+      enabled.disabled = !state.canShowNumbering
+      if (refresh) refresh.disabled = !state.canRefreshNumbering || dirty()
       const example = planHeadingNumberPersistence('# 文档\n## 引言\n### 方法\n## 结论', next, { mode: 'source', policy: 'preserve' })
       const format = next.enabled ? example.headings.map(h => h.after.replace(/^#+\s+/, '')).join('  /  ') : '已关闭'
       const rule = fixed || (local && preset) ? '本稿指定格式优先。' : adaptive.value === 'document' ? '可靠的文档格式优先。' : ''
@@ -129,6 +134,11 @@ export class HeadingPage extends SettingTab {
         catch { status.textContent = '无法保存配置，请检查配置文件或重新打开文档。' }
       }
       actions.append(b)
+      return b
+    }
+    if (local) {
+      refresh = control('刷新标题编号', () => persistence.refreshNumbering())
+      showDraft()
     }
     control('应用', () => {
       const { preset, next } = draft()

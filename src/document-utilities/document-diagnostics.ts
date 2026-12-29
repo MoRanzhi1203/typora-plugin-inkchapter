@@ -26,6 +26,7 @@ import { parseLocalAnchorTargets } from './document-resource-scanner'
 // TRAE §2.4 — the SINGLE-SOURCE document-end trailing-blank threshold (0~1 extra
 // blank lines are legal), shared with the visual + newline-marker resolvers.
 import { DOCUMENT_END_TRAILING_BLANK_MIN_EXCESS } from './document-diagnostic-document-end-newline-marker-v1'
+import { headingNumberingState } from '../heading-numbering/heading-numbering-state'
 import {
   computeHeadingNumberDiagnosticFacts,
 } from './document-diagnostics-heading-number-v1'
@@ -3250,7 +3251,9 @@ export function computeDocumentDiagnostics(
     // sequence baseline, so the two rules never double-report the same jump.
     const lastNumberByDepth: number[] = []
     let prevLevelForSequence: number | null = null
-    for (const h of input.headings) {
+    const numbering = input.headingNumberPersistence?.settings
+    const checkSequence = !numbering || headingNumberingState(numbering).canRunNumberingDiagnostics
+    for (const h of checkSequence ? input.headings : []) {
       const levelGap = prevLevelForSequence != null && h.level > prevLevelForSequence + 1
       prevLevelForSequence = h.level
       if (levelGap) {
